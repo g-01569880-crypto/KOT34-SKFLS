@@ -6,6 +6,7 @@
     <title>Sistem Olahraga SK Laka Selatan</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
+    
     <!-- Firebase SDKs -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
@@ -23,15 +24,15 @@
         let unsubscribeSnapshot = null;
 
         // For Firebase JS SDK v7.20.0 and later, measurementId is optional
-const firebaseConfig = {
-  apiKey: "AIzaSyDm-cKKoMm18QTPL3FAYX90Yh19YrJ2woA",
-  authDomain: "sistem-olahraga-skfls.firebaseapp.com",
-  projectId: "sistem-olahraga-skfls",
-  storageBucket: "sistem-olahraga-skfls.firebasestorage.app",
-  messagingSenderId: "774155723703",
-  appId: "1:774155723703:web:c82fcaac11db3d326dbe32",
-  measurementId: "G-BSXTJGXQC9"
-};
+        const firebaseConfig = {
+          apiKey: "AIzaSyDm-cKKoMm18QTPL3FAYX90Yh19YrJ2woA",
+          authDomain: "sistem-olahraga-skfls.firebaseapp.com",
+          projectId: "sistem-olahraga-skfls",
+          storageBucket: "sistem-olahraga-skfls.firebasestorage.app",
+          messagingSenderId: "774155723703",
+          appId: "1:774155723703:web:c82fcaac11db3d326dbe32",
+          measurementId: "G-BSXTJGXQC9"
+        };
         
         try {
             const app = initializeApp(firebaseConfig);
@@ -42,7 +43,12 @@ const firebaseConfig = {
             const initAuth = async () => {
                 try {
                     if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                        await signInWithCustomToken(window.auth, __initial_auth_token);
+                        try {
+                            await signInWithCustomToken(window.auth, __initial_auth_token);
+                        } catch (tokenError) {
+                            console.warn("Ralat custom token, beralih ke Anonymous Auth:", tokenError.message);
+                            await signInAnonymously(window.auth);
+                        }
                     } else {
                         await signInAnonymously(window.auth);
                     }
@@ -160,8 +166,8 @@ const firebaseConfig = {
                 }
             }, 500);
         });
-
     </script>
+    
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
         body { font-family: 'Inter', sans-serif; }
@@ -883,257 +889,175 @@ const firebaseConfig = {
                         </div>
                         <div class="relative w-full md:w-72">
                             <i data-lucide="search" class="w-4 h-4 absolute left-3 top-2.5 text-slate-400"></i>
-                            <input type="text" id="record-search" value="${window.currentSearchTerm}" oninput="window.currentSearchTerm=this.value; renderRecords()" placeholder="Cari nama atlet atau acara..." class="w-full pl-9 pr-4 py-2 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 transition" />
+                            <input type="text" id="record-search" value="${window.currentSearchTerm}" oninput="window.currentSearchTerm = this.value; renderRecords();" class="w-full border border-slate-300 rounded-full pl-9 pr-4 py-2 text-sm bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition" placeholder="Cari nama atau acara..." />
                         </div>
                     </div>
-                    <div class="divide-y divide-slate-100 max-h-[70vh] overflow-y-auto">
+                    <div class="divide-y divide-slate-100 max-h-[60vh] overflow-y-auto">
                         ${listHTML}
                     </div>
                 </div>
             `;
             
-            // Re-focus search input to prevent losing focus during typing
-            const searchInput = document.getElementById('record-search');
-            if(searchInput && document.activeElement !== searchInput) {
-                // Focus management trick to keep cursor position
-                const val = searchInput.value;
-                searchInput.value = '';
-                searchInput.value = val;
-                if(window.currentSearchTerm.length > 0) searchInput.focus();
-            }
+            setTimeout(() => {
+                const searchInput = document.getElementById('record-search');
+                if (searchInput) {
+                    searchInput.focus();
+                    const val = searchInput.value;
+                    searchInput.value = '';
+                    searchInput.value = val;
+                }
+            }, 50);
         }
 
         function renderAdminLogin() {
             document.getElementById('main-content').innerHTML = `
                 <div class="max-w-md mx-auto bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden mt-10 fade-in">
-                    <div class="bg-slate-800 px-6 py-4 border-b border-slate-900 flex items-center justify-between">
-                        <h2 class="font-bold text-lg text-white flex items-center gap-2"><i data-lucide="shield-alert" class="w-5 h-5"></i> Log Masuk Pentadbir</h2>
+                    <div class="bg-slate-800 px-6 py-4 flex items-center justify-between">
+                        <h2 class="font-bold text-lg text-white flex items-center gap-2"><i data-lucide="shield-alert" class="w-5 h-5"></i> Log Masuk Admin</h2>
                         <button onclick="changeView('home')" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
                     </div>
-                    <form id="admin-login-form" class="p-6 space-y-4">
-                        <div id="login-error" class="hidden bg-red-50 text-red-600 p-3 rounded-lg text-sm font-medium border border-red-200 flex items-center gap-2">
-                            <i data-lucide="alert-triangle" class="w-4 h-4"></i> <span id="login-error-text"></span>
+                    <div class="p-6">
+                        <div id="admin-error" class="hidden mb-4 bg-red-50 text-red-600 p-3 rounded-lg text-sm font-medium border border-red-200 flex items-center gap-2">
+                            <i data-lucide="alert-circle" class="w-4 h-4"></i> Katalaluan salah. Sila cuba lagi.
                         </div>
-                        <div>
-                            <label class="block text-sm font-medium mb-1 text-slate-700">Jawatan</label>
-                            <select id="login-role" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-slate-500 outline-none transition">
-                                <option value="">-- Pilih Jawatan --</option>
-                                <option value="SU Sukan">Setiausaha Sukan</option>
-                                <option value="PK Koko">Penolong Kanan Kokurikulum</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block text-sm font-medium mb-1 text-slate-700">Kata Laluan</label>
-                            <div class="relative">
-                                <i data-lucide="key" class="w-4 h-4 absolute left-3 top-3 text-slate-400"></i>
-                                <input type="password" id="login-pwd" class="w-full pl-9 pr-4 py-2.5 border border-slate-300 rounded-lg bg-slate-50 focus:ring-2 focus:ring-slate-500 outline-none transition" placeholder="Masukkan kata laluan" />
+                        <div class="space-y-4">
+                            <div>
+                                <label class="block text-sm font-medium mb-1 text-slate-700">Katalaluan Admin</label>
+                                <input type="password" id="admin-pass" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-slate-800 outline-none transition" placeholder="Masukkan katalaluan..." />
                             </div>
+                            <button onclick="verifyAdmin()" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-2.5 rounded-lg transition-colors flex items-center justify-center gap-2">
+                                Log Masuk
+                            </button>
                         </div>
-                        <button type="submit" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-3 rounded-xl shadow-md transition-colors mt-4">
-                            Log Masuk
-                        </button>
-                    </form>
+                    </div>
                 </div>
             `;
+        }
 
-            document.getElementById('admin-login-form').addEventListener('submit', (e) => {
-                e.preventDefault();
-                const role = document.getElementById('login-role').value;
-                const pwd = document.getElementById('login-pwd').value;
-                const errEl = document.getElementById('login-error');
-                const errMsg = document.getElementById('login-error-text');
-
-                if (!role) {
-                    errMsg.textContent = 'Sila pilih jawatan anda.';
-                    errEl.classList.remove('hidden');
-                    return;
-                }
-                if (pwd === 'SKFLSKBA4024') {
-                    if(window.appContext) window.appContext.setAdmin(true);
-                    changeView('admin_dashboard');
-                } else {
-                    errMsg.textContent = 'Kata laluan tidak sah.';
-                    errEl.classList.remove('hidden');
-                }
-            });
+        window.verifyAdmin = function() {
+            const pass = document.getElementById('admin-pass').value;
+            // Katalaluan asas sistem
+            if (pass === 'admin123' || pass === 'sukan34') { 
+                if(window.appContext) window.appContext.setAdmin(true);
+                changeView('admin_dashboard');
+                showNotification('Berjaya log masuk sebagai admin.', 'success');
+            } else {
+                document.getElementById('admin-error').classList.remove('hidden');
+            }
         }
 
         function renderAdminDashboard() {
+            if (window.appContext && !window.appContext.getIsAdmin()) {
+                changeView('admin_login');
+                return;
+            }
+
             const records = window.appContext ? window.appContext.getRecords() : [];
-            window.adminSearchTerm = window.adminSearchTerm || "";
-            window.confirmDeleteId = window.confirmDeleteId || null;
-            window.showConfirmDeleteAll = window.showConfirmDeleteAll || false;
-
-            const counts = {};
-            const duplicateFlags = {};
-            records.forEach(r => {
-                const key = `${r.athleteName.trim().toUpperCase()}-${r.eventName}`;
-                counts[key] = (counts[key] || 0) + 1;
-            });
-            records.forEach(r => {
-                const key = `${r.athleteName.trim().toUpperCase()}-${r.eventName}`;
-                if (counts[key] > 1) duplicateFlags[r.id] = true;
-            });
-
-            const filteredRecords = records.filter(r => 
-                r.athleteName.toLowerCase().includes(window.adminSearchTerm.toLowerCase()) ||
-                r.eventName.toLowerCase().includes(window.adminSearchTerm.toLowerCase())
-            ).sort((a, b) => b.timestamp - a.timestamp);
 
             let listHTML = '';
-            if (filteredRecords.length === 0) {
-                listHTML = `<div class="p-8 text-center text-slate-500 text-sm">Tiada rekod dijumpai.</div>`;
+            if (records.length === 0) {
+                 listHTML = `<tr><td colspan="6" class="text-center p-8 text-slate-500 font-medium">Tiada data direkodkan.</td></tr>`;
             } else {
-                filteredRecords.forEach(record => {
-                    let actionsHTML = `
-                        <button onclick="setConfirmDelete('${record.id}')" class="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition" title="Padam Rekod">
-                            <i data-lucide="trash-2" class="w-5 h-5"></i>
-                        </button>
-                    `;
-                    
-                    if (window.confirmDeleteId === record.id) {
-                        actionsHTML = `
-                            <div class="flex items-center gap-2 bg-red-50 p-1.5 rounded-lg border border-red-200">
-                                <button onclick="deleteRecord('${record.id}')" class="bg-red-600 text-white px-2 py-1 rounded text-xs font-bold hover:bg-red-700">Padam</button>
-                                <button onclick="setConfirmDelete(null)" class="bg-slate-200 text-slate-700 px-2 py-1 rounded text-xs font-bold hover:bg-slate-300">Batal</button>
-                            </div>
-                        `;
-                    }
-
+                [...records].sort((a,b) => b.timestamp - a.timestamp).forEach((r, index) => {
                     listHTML += `
-                        <div class="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 transition ${duplicateFlags[record.id] ? 'bg-red-50/50' : 'hover:bg-slate-50'}">
-                            <div class="flex-1">
-                                <div class="flex items-center gap-2">
-                                    <p class="font-bold text-sm text-slate-800 uppercase">${record.athleteName}</p>
-                                    ${duplicateFlags[record.id] ? `<span class="bg-red-100 text-red-700 text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1"><i data-lucide="alert-triangle" class="w-3 h-3"></i> Amaran Bertindih</span>` : ''}
-                                </div>
-                                <p class="text-xs text-slate-600 mt-1">
-                                    ${record.eventName.toUpperCase()} • ${record.medal} • Kategori: <span class="font-bold">${record.category}</span>
-                                </p>
-                                <p class="text-[10px] text-slate-400 mt-1">Oleh: ${record.teacherName} pada ${new Date(record.timestamp).toLocaleString('ms-MY')}</p>
-                            </div>
-                            ${actionsHTML}
-                        </div>
+                        <tr class="hover:bg-slate-50 border-b border-slate-100 last:border-0 transition-colors">
+                            <td class="p-3 text-sm text-center">${index + 1}</td>
+                            <td class="p-3 text-sm font-medium uppercase">${r.athleteName} <br><span class="text-xs text-slate-400 normal-case">${r.athleteHouse}</span></td>
+                            <td class="p-3 text-sm">${r.eventName} <br><span class="text-xs text-slate-400 font-bold">${r.category}</span></td>
+                            <td class="p-3 text-sm font-bold text-slate-700">${r.medal}</td>
+                            <td class="p-3 text-sm">${r.teacherName}</td>
+                            <td class="p-3 text-sm text-center">
+                                <button onclick="deleteRecord('${r.id}')" class="text-red-500 hover:bg-red-50 p-2 rounded-lg transition shadow-sm border border-transparent hover:border-red-200" title="Padam Rekod">
+                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                </button>
+                            </td>
+                        </tr>
                     `;
                 });
             }
 
-            let deleteAllAreaHTML = `
-                <button onclick="setShowConfirmDeleteAll(true)" class="text-red-600 text-sm font-bold hover:underline flex items-center gap-1">
-                    <i data-lucide="alert-triangle" class="w-4 h-4"></i> Padam Semua Data
-                </button>
-            `;
-            if (window.showConfirmDeleteAll) {
-                deleteAllAreaHTML = `
-                    <div class="flex items-center gap-2 bg-red-50 p-2 rounded-lg border border-red-200">
-                        <span class="text-sm text-red-800 font-medium">Pasti padam semua?</span>
-                        <button onclick="deleteAllRecords()" class="bg-red-600 text-white px-3 py-1 rounded text-xs font-bold hover:bg-red-700">Ya, Padam</button>
-                        <button onclick="setShowConfirmDeleteAll(false)" class="bg-slate-200 text-slate-700 px-3 py-1 rounded text-xs font-bold hover:bg-slate-300">Batal</button>
-                    </div>
-                `;
-            }
-
             document.getElementById('main-content').innerHTML = `
-                <div class="space-y-6 fade-in">
-                    <div class="bg-slate-800 rounded-2xl shadow-lg border border-slate-700 overflow-hidden text-white">
-                        <div class="px-6 py-4 border-b border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                            <div class="flex items-center gap-3">
-                                <i data-lucide="user-cog" class="w-6 h-6 text-emerald-400"></i>
-                                <div>
-                                    <h2 class="font-bold text-lg">Papan Pemuka Pentadbir</h2>
-                                    <p class="text-xs text-slate-400">Pengurusan Data Rasmi</p>
-                                </div>
-                            </div>
-                            <div class="flex items-center gap-2">
-                                <button onclick="exportCSV()" class="bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded-lg text-sm font-medium transition flex items-center gap-1">
-                                    <i data-lucide="download" class="w-4 h-4"></i> Eksport CSV
-                                </button>
-                                <button onclick="logoutAdmin()" class="bg-red-500/20 text-red-400 hover:bg-red-500/30 px-3 py-1.5 rounded-lg text-sm font-medium transition flex items-center gap-1">
-                                    <i data-lucide="x" class="w-4 h-4"></i> Log Keluar
-                                </button>
-                            </div>
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden fade-in pb-4">
+                    <div class="bg-slate-800 px-6 py-4 flex items-center justify-between">
+                        <div>
+                            <h2 class="font-bold text-lg text-white">Panel Pengurusan Admin</h2>
+                            <p class="text-xs text-slate-400">Urus data dan rekod kejohanan</p>
                         </div>
+                        <button onclick="changeView('home')" class="text-slate-400 hover:text-white bg-slate-700 p-2 rounded-lg transition"><i data-lucide="x" class="w-5 h-5"></i></button>
+                    </div>
 
-                        <div class="p-6 bg-slate-50 text-slate-800">
-                            <div class="flex flex-col md:flex-row justify-between items-center mb-4 gap-4">
-                                <div class="relative w-full md:w-96">
-                                    <i data-lucide="search" class="w-4 h-4 absolute left-3 top-2.5 text-slate-400"></i>
-                                    <input type="text" id="admin-search" value="${window.adminSearchTerm}" oninput="window.adminSearchTerm=this.value; renderAdminDashboard()" placeholder="Cari rekod untuk dipadam..." class="w-full pl-9 pr-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-slate-500 transition" />
-                                </div>
-                                ${deleteAllAreaHTML}
-                            </div>
-
-                            <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
-                                <div class="max-h-[60vh] overflow-y-auto divide-y divide-slate-100">
-                                    ${listHTML}
-                                </div>
-                            </div>
-                        </div>
+                    <div class="p-4 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
+                        <span class="text-sm font-medium text-slate-600 flex items-center gap-2"><i data-lucide="database" class="w-4 h-4"></i> Jumlah: ${records.length} rekod</span>
+                        <button onclick="deleteAllRecords()" class="text-xs bg-red-100 text-red-700 font-bold px-3 py-2 rounded-lg hover:bg-red-200 transition flex items-center gap-1 shadow-sm border border-red-200">
+                            <i data-lucide="alert-triangle" class="w-3 h-3"></i> Padam Semua Data
+                        </button>
+                    </div>
+                    
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse min-w-[700px]">
+                            <thead>
+                                <tr class="bg-slate-100 text-slate-600 text-xs uppercase tracking-wider">
+                                    <th class="p-4 font-semibold text-center w-12">#</th>
+                                    <th class="p-4 font-semibold">Atlet & Rumah</th>
+                                    <th class="p-4 font-semibold">Acara & Kategori</th>
+                                    <th class="p-4 font-semibold">Kedudukan</th>
+                                    <th class="p-4 font-semibold">Pelapor</th>
+                                    <th class="p-4 font-semibold text-center">Tindakan</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${listHTML}
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             `;
+            lucide.createIcons();
+        }
+
+        window.deleteRecord = async function(id) {
+            showCustomConfirm("Adakah anda pasti mahu memadam data rekod ini secara kekal?", async () => {
+                if(window.appContext) await window.appContext.deleteRecordData(id);
+            });
+        }
+        
+        window.deleteAllRecords = async function() {
+            showCustomConfirm("AMARAN: Adakah anda pasti mahu MEMADAM SEMUA DATA rekod sukan? Tindakan ini tidak boleh diundurkan!", async () => {
+                showCustomConfirm("Pengesahan akhir: Adakah anda benar-benar pasti untuk meneruskan padam semua data sekarang?", async () => {
+                    if(window.appContext) await window.appContext.deleteAllRecordsData();
+                });
+            });
+        }
+        
+        window.showCustomConfirm = function(message, onConfirm) {
+            const overlay = document.createElement('div');
+            overlay.className = 'fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4 fade-in';
             
-            const searchInput = document.getElementById('admin-search');
-            if(searchInput && document.activeElement !== searchInput) {
-                const val = searchInput.value;
-                searchInput.value = '';
-                searchInput.value = val;
-                if(window.adminSearchTerm.length > 0) searchInput.focus();
-            }
+            const box = document.createElement('div');
+            box.className = 'bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 max-w-sm w-full text-center transform transition-all scale-100';
+            
+            box.innerHTML = `
+                <div class="w-14 h-14 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4 text-red-600 shadow-inner border border-red-200">
+                    <i data-lucide="alert-triangle" class="w-7 h-7"></i>
+                </div>
+                <h3 class="text-lg font-bold text-slate-800 mb-2">Pengesahan Tindakan</h3>
+                <p class="text-sm text-slate-600 mb-6 font-medium">${message}</p>
+                <div class="flex gap-3 justify-center">
+                    <button id="btn-cancel" class="flex-1 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold rounded-xl transition">Batal</button>
+                    <button id="btn-confirm" class="flex-1 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-xl transition shadow-md shadow-red-200">Ya, Pasti</button>
+                </div>
+            `;
+            
+            overlay.appendChild(box);
+            document.body.appendChild(overlay);
+            lucide.createIcons();
+            
+            document.getElementById('btn-cancel').onclick = () => overlay.remove();
+            document.getElementById('btn-confirm').onclick = () => {
+                overlay.remove();
+                if(onConfirm) onConfirm();
+            };
         }
-
-        // Admin Helpers
-        function logoutAdmin() {
-            if(window.appContext) window.appContext.setAdmin(false);
-            changeView('home');
-        }
-        function setConfirmDelete(id) {
-            window.confirmDeleteId = id;
-            renderAdminDashboard();
-        }
-        function setShowConfirmDeleteAll(show) {
-            window.showConfirmDeleteAll = show;
-            renderAdminDashboard();
-        }
-        async function deleteRecord(id) {
-            if(window.appContext) {
-                await window.appContext.deleteRecordData(id);
-                window.confirmDeleteId = null;
-                // UI will update via snapshot listener
-            }
-        }
-        async function deleteAllRecords() {
-            if(window.appContext) {
-                await window.appContext.deleteAllRecordsData();
-                window.showConfirmDeleteAll = false;
-                 // UI will update via snapshot listener
-            }
-        }
-        function exportCSV() {
-             const records = window.appContext ? window.appContext.getRecords() : [];
-             const headers = ['Nama Atlet', 'Rumah Sukan', 'Jantina', 'Umur', 'Kategori', 'Acara', 'Pencapaian', 'Guru Pelapor', 'Tarikh'];
-             const csvContent = [
-                headers.join(','),
-                ...records.map(r => [
-                    `"${r.athleteName}"`,
-                    r.athleteHouse,
-                    r.gender,
-                    r.age,
-                    r.category,
-                    `"${r.eventName}"`,
-                    r.medal,
-                    `"${r.teacherName}"`,
-                    `"${new Date(r.timestamp).toLocaleString('ms-MY')}"`
-                ].join(','))
-            ].join('\n');
-
-            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-            const link = document.createElement('a');
-            link.href = URL.createObjectURL(blob);
-            link.download = `Data_Olahraga_SKLS_${new Date().toISOString().split('T')[0]}.csv`;
-            link.click();
-        }
-
     </script>
 </body>
 </html>
