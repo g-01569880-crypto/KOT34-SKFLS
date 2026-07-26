@@ -82,6 +82,7 @@ const firebaseConfig = {
                 if(currentView === 'ranking') renderRanking();
                 if(currentView === 'records') renderRecords();
                 if(currentView === 'admin_dashboard') renderAdminDashboard();
+                if(currentView === 'final_results') renderFinalResults();
                 
             }, (error) => {
                 console.error("Fetch Error:", error);
@@ -251,6 +252,7 @@ const firebaseConfig = {
                 if(viewName === 'records') renderRecords();
                 if(viewName === 'admin_login') renderAdminLogin();
                 if(viewName === 'admin_dashboard') renderAdminDashboard();
+                if(viewName === 'final_results') renderFinalResults();
             }
             
             // Re-initialize icons after rendering new content
@@ -263,14 +265,20 @@ const firebaseConfig = {
             
             // Calculate House Points
             const points = { 
-                Kuning: {emas:0, perak:0, gangsa:0, keempat:0, mata:0, color:'bg-yellow-400', txtColor:'text-yellow-600'},
-                Merah: {emas:0, perak:0, gangsa:0, keempat:0, mata:0, color:'bg-red-500', txtColor:'text-red-600'}, 
-                Biru: {emas:0, perak:0, gangsa:0, keempat:0, mata:0, color:'bg-blue-500', txtColor:'text-blue-600'}, 
-                Hijau: {emas:0, perak:0, gangsa:0, keempat:0, mata:0, color:'bg-emerald-500', txtColor:'text-emerald-600'} 
+                Bendahara: {emas:0, perak:0, gangsa:0, keempat:0, mata:0, color:'bg-yellow-400', txtColor:'text-yellow-600', subtitle:'Kuning'},
+                Syahbandar: {emas:0, perak:0, gangsa:0, keempat:0, mata:0, color:'bg-red-500', txtColor:'text-red-600', subtitle:'Merah'}, 
+                Laksamana: {emas:0, perak:0, gangsa:0, keempat:0, mata:0, color:'bg-blue-500', txtColor:'text-blue-600', subtitle:'Biru'}, 
+                Temenggung: {emas:0, perak:0, gangsa:0, keempat:0, mata:0, color:'bg-emerald-500', txtColor:'text-emerald-600', subtitle:'Hijau'} 
             };
             
             records.forEach(r => {
-                const h = r.athleteHouse;
+                let hStr = r.athleteHouse || '';
+                let h = '';
+                if (hStr.includes('Merah') || hStr === 'Syahbandar') h = 'Syahbandar';
+                else if (hStr.includes('Biru') || hStr === 'Laksamana') h = 'Laksamana';
+                else if (hStr.includes('Kuning') || hStr === 'Bendahara') h = 'Bendahara';
+                else if (hStr.includes('Hijau') || hStr === 'Temenggung') h = 'Temenggung';
+
                 if (points[h]) {
                     if (r.medal === 'Emas' || r.medal === 'Johan') { points[h].emas++; points[h].mata += 5; }
                     if (r.medal === 'Perak' || r.medal === 'Naib Johan') { points[h].perak++; points[h].mata += 3; }
@@ -287,7 +295,8 @@ const firebaseConfig = {
                 houseHTML += `
                     <div class="rounded-xl p-3 flex flex-col items-center justify-center relative overflow-hidden shadow-sm border border-slate-100 ${scaleClass}">
                         <div class="absolute inset-0 opacity-10 ${house.color}"></div>
-                        <h4 class="font-black text-lg uppercase z-10 ${house.txtColor}">${house.name}</h4>
+                        <h4 class="font-black text-lg uppercase z-10 ${house.txtColor} leading-tight">${house.name}</h4>
+                        <span class="text-[10px] font-bold text-slate-400 uppercase z-10 mb-1">(${house.subtitle})</span>
                         <div class="text-3xl font-black text-slate-800 my-1 z-10">${house.mata} <span class="text-xs font-semibold text-slate-500">Mata</span></div>
                         <div class="flex gap-1.5 text-[10px] font-bold z-10">
                             <span class="bg-yellow-100 text-yellow-700 px-1.5 py-0.5 rounded">${house.emas}J</span>
@@ -303,8 +312,7 @@ const firebaseConfig = {
                 <div class="space-y-6 mt-4 fade-in">
                     <div class="text-center space-y-2 mb-8 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                         <div class="flex justify-center mb-2"><i data-lucide="trophy" class="w-12 h-12 text-emerald-600"></i></div>
-                        <h2 class="text-2xl font-bold text-slate-800">Kejohanan Olahraga Ke-34</h2>
-                        <p class="text-emerald-700 font-medium">Sistem Pemilihan Olahragawan & Olahragawati</p>
+                        <h2 class="text-2xl font-bold text-slate-800">Kejohanan Olahraga Tahunan SK (Felda) Laka Selatan Ke-34</h2>
                         <p class="text-slate-500 text-sm">Status Data: Bersambung (Live Sync)</p>
                     </div>
 
@@ -329,6 +337,11 @@ const firebaseConfig = {
                             </div>
                         </button>
                     </div>
+
+                    <button onclick="changeView('final_results')" class="w-full bg-gradient-to-r from-amber-400 to-orange-500 text-white p-4 rounded-2xl shadow-md border border-orange-400 hover:shadow-lg transform transition hover:-translate-y-1 flex items-center justify-center gap-3 group">
+                        <i data-lucide="award" class="w-7 h-7 group-hover:scale-110 transition-transform"></i>
+                        <span class="font-bold text-lg tracking-wide">LIHAT KEPUTUSAN AKHIR</span>
+                    </button>
 
                     <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden mt-6">
                         <div class="bg-slate-50 px-5 py-3 border-b border-slate-200 flex items-center justify-between">
@@ -362,7 +375,7 @@ const firebaseConfig = {
         function renderForm() {
             const savedTeacherName = localStorage.getItem('olahraga_teacherName') || '';
             const savedTeacherRole = localStorage.getItem('olahraga_teacherRole') || '';
-            const standardEvents = ["100M", "200M", "400M", "800M", "1500M", "4x100M", "4x200M", "Lompat Jauh", "Lompat Tinggi", "Lontar Peluru", "Rejam Lembing", "Terompah Gergasi (Sukaneka P)", "Tarik Tali (Sukaneka L)"];
+            const standardEvents = ["60M", "80M", "100M", "200M", "400M", "800M", "1500M", "4x100M", "4x200M", "Lompat Jauh", "Lompat Tinggi", "Lontar Peluru", "Rejam Lembing", "Terompah Gergasi (Sukaneka P)", "Tarik Tali (Sukaneka L)"];
             
             let eventOptionsHTML = `<option value="" disabled selected>-- Pilih Acara --</option>`;
             standardEvents.forEach(ev => {
@@ -412,10 +425,10 @@ const firebaseConfig = {
                                 <div>
                                     <label class="block text-sm font-medium mb-1 text-slate-700">Rumah Sukan</label>
                                     <select id="f-athleteHouse" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none transition">
-                                        <option value="Merah">Merah</option>
-                                        <option value="Biru">Biru</option>
-                                        <option value="Kuning">Kuning</option>
-                                        <option value="Hijau">Hijau</option>
+                                        <option value="Syahbandar (Merah)">Syahbandar (Merah)</option>
+                                        <option value="Laksamana (Biru)">Laksamana (Biru)</option>
+                                        <option value="Bendahara (Kuning)">Bendahara (Kuning)</option>
+                                        <option value="Temenggung (Hijau)">Temenggung (Hijau)</option>
                                     </select>
                                 </div>
                                 <div>
@@ -705,6 +718,122 @@ const firebaseConfig = {
                     </div>
                 </div>
             `;
+        }
+
+        function renderFinalResults() {
+            const records = window.appContext ? window.appContext.getRecords() : [];
+            
+            // House points
+            const points = { 
+                Bendahara: {mata:0, color:'from-yellow-400 to-yellow-500', text:'text-yellow-900', subtitle:'Kuning'},
+                Syahbandar: {mata:0, color:'from-red-500 to-red-600', text:'text-white', subtitle:'Merah'}, 
+                Laksamana: {mata:0, color:'from-blue-500 to-blue-600', text:'text-white', subtitle:'Biru'}, 
+                Temenggung: {mata:0, color:'from-emerald-500 to-emerald-600', text:'text-white', subtitle:'Hijau'} 
+            };
+            
+            // Athletes Stats
+            const stats = {};
+
+            records.forEach(r => {
+                // House Calculation
+                let hStr = r.athleteHouse || '';
+                let h = '';
+                if (hStr.includes('Merah') || hStr === 'Syahbandar') h = 'Syahbandar';
+                else if (hStr.includes('Biru') || hStr === 'Laksamana') h = 'Laksamana';
+                else if (hStr.includes('Kuning') || hStr === 'Bendahara') h = 'Bendahara';
+                else if (hStr.includes('Hijau') || hStr === 'Temenggung') h = 'Temenggung';
+
+                if (points[h]) {
+                    if (r.medal === 'Emas' || r.medal === 'Johan') points[h].mata += 5;
+                    else if (r.medal === 'Perak' || r.medal === 'Naib Johan') points[h].mata += 3;
+                    else if (r.medal === 'Gangsa' || r.medal === 'Ketiga') points[h].mata += 2;
+                    else if (r.medal === 'Keempat') points[h].mata += 1;
+                }
+
+                // Athlete Calculation
+                const normName = r.athleteName.trim().toUpperCase();
+                const key = `${normName}-${r.gender}-${r.age}`;
+                
+                if (!stats[key]) {
+                    stats[key] = { name: normName, gender: r.gender, age: parseInt(r.age), house: hStr, emas: 0, perak: 0, gangsa: 0, keempat: 0, events: [] };
+                }
+                
+                if (r.medal === 'Emas' || r.medal === 'Johan') stats[key].emas += 1;
+                else if (r.medal === 'Perak' || r.medal === 'Naib Johan') stats[key].perak += 1;
+                else if (r.medal === 'Gangsa' || r.medal === 'Ketiga') stats[key].gangsa += 1;
+                else if (r.medal === 'Keempat') stats[key].keempat += 1;
+                
+                stats[key].events.push(r.eventName);
+            });
+
+            // Find Top House
+            const houseRanking = Object.entries(points).map(([name, data]) => ({name, ...data})).sort((a,b) => b.mata - a.mata);
+            const topHouse = houseRanking[0];
+
+            // Sort Athletes
+            const sortedStats = Object.values(stats).sort((a, b) => {
+                if (b.emas !== a.emas) return b.emas - a.emas;
+                if (b.perak !== a.perak) return b.perak - a.perak;
+                if (b.gangsa !== a.gangsa) return b.gangsa - a.gangsa;
+                if (b.keempat !== a.keempat) return b.keempat - a.keempat;
+                return 0;
+            });
+
+            const topOlahragawan = sortedStats.filter(a => a.gender === 'Lelaki' && (a.age === 12 || a.age === 11))[0] || null;
+            const topOlahragawati = sortedStats.filter(a => a.gender === 'Perempuan' && (a.age === 12 || a.age === 11))[0] || null;
+            const topHarapanL = sortedStats.filter(a => a.gender === 'Lelaki' && [9, 10, 11].includes(a.age) && (!topOlahragawan || a.name !== topOlahragawan.name))[0] || null;
+            const topHarapanP = sortedStats.filter(a => a.gender === 'Perempuan' && [9, 10, 11].includes(a.age) && (!topOlahragawati || a.name !== topOlahragawati.name))[0] || null;
+
+            const renderWinnerCard = (title, athlete, icon, color) => {
+                if(!athlete) return `<div class="bg-white p-6 rounded-2xl shadow border border-slate-100 flex flex-col items-center justify-center text-center min-h-[160px]"><p class="text-slate-400 font-medium">Tiada Calon</p></div>`;
+                return `
+                    <div class="bg-white p-6 rounded-2xl shadow-lg border-t-4 ${color} relative overflow-hidden group">
+                        <div class="absolute -right-4 -top-4 opacity-[0.03] group-hover:scale-110 transition-transform"><i data-lucide="${icon}" class="w-32 h-32"></i></div>
+                        <div class="flex items-center gap-2 text-slate-500 mb-2 font-semibold text-sm uppercase tracking-wide">
+                            <i data-lucide="${icon}" class="w-4 h-4"></i> ${title}
+                        </div>
+                        <h3 class="font-black text-xl text-slate-800 leading-tight mb-1 z-10 relative">${athlete.name}</h3>
+                        <p class="text-sm font-bold text-slate-600 z-10 relative mb-3">${athlete.house} <span class="font-medium text-slate-400">(${athlete.age} Tahun)</span></p>
+                        <div class="flex gap-1.5 flex-wrap z-10 relative">
+                            ${athlete.emas > 0 ? `<span class="bg-yellow-100 text-yellow-800 text-[10px] font-bold px-2 py-1 rounded-md shadow-sm border border-yellow-200">${athlete.emas} Emas</span>` : ''}
+                            ${athlete.perak > 0 ? `<span class="bg-slate-100 text-slate-700 text-[10px] font-bold px-2 py-1 rounded-md shadow-sm border border-slate-200">${athlete.perak} Perak</span>` : ''}
+                            ${athlete.gangsa > 0 ? `<span class="bg-orange-100 text-orange-800 text-[10px] font-bold px-2 py-1 rounded-md shadow-sm border border-orange-200">${athlete.gangsa} Gangsa</span>` : ''}
+                        </div>
+                    </div>
+                `;
+            };
+
+            document.getElementById('main-content').innerHTML = `
+                <div class="space-y-8 fade-in pb-10">
+                    <div class="text-center space-y-3 bg-gradient-to-r from-emerald-600 to-teal-700 p-8 rounded-3xl shadow-xl text-white relative overflow-hidden">
+                        <i data-lucide="party-popper" class="w-16 h-16 mx-auto text-yellow-300 animate-bounce relative z-10"></i>
+                        <h2 class="text-3xl md:text-4xl font-black relative z-10 tracking-tight">TAHNIAH UNTUK SEMUA PEMENANG!</h2>
+                        <p class="text-emerald-100 font-medium relative z-10 text-lg">Kejohanan Olahraga Tahunan SK (Felda) Laka Selatan Ke-34</p>
+                    </div>
+
+                    <div class="bg-gradient-to-br ${topHouse.color} p-8 rounded-3xl shadow-2xl relative overflow-hidden flex flex-col items-center text-center transform transition hover:scale-[1.02]">
+                        <div class="absolute inset-0 bg-black opacity-10"></div>
+                        <i data-lucide="trophy" class="w-24 h-24 ${topHouse.text} mb-4 relative z-10 drop-shadow-md"></i>
+                        <h4 class="text-lg font-bold ${topHouse.text} opacity-90 relative z-10 uppercase tracking-widest mb-1">Johan Keseluruhan</h4>
+                        <h2 class="text-5xl font-black ${topHouse.text} relative z-10 mb-2 uppercase drop-shadow-sm">${topHouse.name}</h2>
+                        <div class="text-xl font-bold bg-white/20 text-white px-4 py-1.5 rounded-full backdrop-blur-sm relative z-10 inline-block shadow-inner">${topHouse.mata} Mata Keseluruhan</div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        ${renderWinnerCard("Olahragawan", topOlahragawan, "medal", "border-blue-500")}
+                        ${renderWinnerCard("Olahragawati", topOlahragawati, "medal", "border-pink-500")}
+                        ${renderWinnerCard("Olahragawan Harapan", topHarapanL, "star", "border-orange-500")}
+                        ${renderWinnerCard("Olahragawati Harapan", topHarapanP, "star", "border-purple-500")}
+                    </div>
+                    
+                    <div class="text-center pt-4">
+                        <button onclick="changeView('home')" class="inline-flex items-center gap-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-6 py-3 rounded-full transition">
+                            <i data-lucide="arrow-left" class="w-5 h-5"></i> Kembali ke Laman Utama
+                        </button>
+                    </div>
+                </div>
+            `;
+            lucide.createIcons();
         }
 
         function renderRecords() {
