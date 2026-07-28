@@ -11,19 +11,24 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
         import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-        import { getFirestore, collection, onSnapshot, addDoc, deleteDoc, doc, writeBatch, getDocs } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, collection, onSnapshot, addDoc, deleteDoc, doc, writeBatch, getDocs, query, where, setDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
         // Global variables for Firebase and App State
         window.db = null;
         window.auth = null;
         window.appId = typeof __app_id !== 'undefined' ? __app_id : 'sk-laka-selatan-sports-app';
         let records = [];
+        let registrations = [];
+        let schedule = [];
         let user = null;
         let isDbReady = false;
         let isAdminLoggedIn = false;
-        let unsubscribeSnapshot = null;
+        
+        // Unsubscribe functions
+        let unsubRecords = null;
+        let unsubRegs = null;
+        let unsubSchedule = null;
 
-        // For Firebase JS SDK v7.20.0 and later, measurementId is optional
         const firebaseConfig = {
           apiKey: "AIzaSyDm-cKKoMm18QTPL3FAYX90Yh19YrJ2woA",
           authDomain: "sistem-olahraga-skfls.firebaseapp.com",
@@ -39,7 +44,6 @@
             window.auth = getAuth(app);
             window.db = getFirestore(app);
             
-            // Setup Auth
             const initAuth = async () => {
                 try {
                     if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
@@ -62,9 +66,11 @@
             onAuthStateChanged(window.auth, (currentUser) => {
                 user = currentUser;
                 if (user) {
-                    startDataListener();
+                    startDataListeners();
                 } else {
-                    if (unsubscribeSnapshot) unsubscribeSnapshot();
+                    if (unsubRecords) unsubRecords();
+                    if (unsubRegs) unsubRegs();
+                    if (unsubSchedule) unsubSchedule();
                 }
             });
 
@@ -72,48 +78,66 @@
             console.error("Firebase init error:", e);
         }
 
-        function startDataListener() {
+        function startDataListeners() {
             const recordsRef = collection(window.db, 'artifacts', window.appId, 'public', 'data', 'sports_records');
+            const regsRef = collection(window.db, 'artifacts', window.appId, 'public', 'data', 'event_registrations');
+            const scheduleRef = collection(window.db, 'artifacts', window.appId, 'public', 'data', 'event_schedule');
             
-            unsubscribeSnapshot = onSnapshot(recordsRef, (snapshot) => {
-                records = snapshot.docs.map(doc => ({
-                    id: doc.id,
-                    ...doc.data()
-                }));
-                isDbReady = true;
+            // Listen to Results Records
+            unsubRecords = onSnapshot(recordsRef, (snapshot) => {
+                records = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                checkDbReady();
+                triggerReRender();
+            }, (err) => console.error(err));
+
+            // Listen to Registrations
+            unsubRegs = onSnapshot(regsRef, (snapshot) => {
+                registrations = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                triggerReRender();
+            }, (err) => console.error(err));
+
+            // Listen to Schedule
+            unsubSchedule = onSnapshot(scheduleRef, (snapshot) => {
+                schedule = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 
-                // Re-render current view when data changes
-                const currentView = document.getElementById('current-view').value;
-                if(currentView === 'home') renderHome();
-                if(currentView === 'ranking') renderRanking();
-                if(currentView === 'records') renderRecords();
-                if(currentView === 'admin_dashboard') renderAdminDashboard();
-                if(currentView === 'final_results') renderFinalResults();
-                
-            }, (error) => {
-                console.error("Fetch Error:", error);
-                showNotification("Gagal memuat turun data.", 'error');
-            });
+                // Init default schedule if empty
+                if(schedule.length === 0 && user) {
+                    initDefaultSchedule();
+                }
+                triggerReRender();
+            }, (err) => console.error(err));
         }
 
-        // Make functions globally available
+        function checkDbReady() {
+            isDbReady = true;
+        }
+
+        function triggerReRender() {
+            const currentView = document.getElementById('current-view').value;
+            if(currentView === 'home') renderHome();
+            else if(currentView === 'ranking') renderRanking();
+            else if(currentView === 'records') renderRecords();
+            else if(currentView === 'admin_dashboard') renderAdminDashboard();
+            else if(currentView === 'final_results') renderFinalResults();
+            else if(currentView === 'registration_list') renderRegistrationList();
+            else if(currentView === 'schedule') renderSchedule();
+            setTimeout(() => lucide.createIcons(), 50);
+        }
+
         window.appContext = {
             getRecords: () => records,
+            getRegistrations: () => registrations,
+            getSchedule: () => schedule,
             getUser: () => user,
             getIsAdmin: () => isAdminLoggedIn,
-            setAdmin: (status) => { isAdminLoggedIn = status; },
+            setAdmin: (status) => { isAdminLoggedIn = status; triggerReRender(); },
+            
+            // Save Event Result
             addRecordData: async (newRecord) => {
-                if (!user || !window.db) {
-                    showNotification("Sistem belum bersedia.", 'error');
-                    return false;
-                }
+                if (!user || !window.db) return false;
                 try {
                     const recordsRef = collection(window.db, 'artifacts', window.appId, 'public', 'data', 'sports_records');
-                    await addDoc(recordsRef, {
-                        ...newRecord,
-                        timestamp: Date.now(),
-                        createdBy: user.uid
-                    });
+                    await addDoc(recordsRef, { ...newRecord, timestamp: Date.now(), createdBy: user.uid });
                     showNotification("Data pencapaian berjaya direkodkan!", 'success');
                     return true;
                 } catch (error) {
@@ -122,6 +146,47 @@
                     return false;
                 }
             },
+            
+            // Save Athlete Registration
+            addRegistrationData: async (regData) => {
+                if (!user || !window.db) return false;
+                try {
+                    // Delete old registration for same house, event, category to avoid duplicates
+                    const regsRef = collection(window.db, 'artifacts', window.appId, 'public', 'data', 'event_registrations');
+                    const q = query(regsRef, where("house", "==", regData.house), where("eventName", "==", regData.eventName), where("category", "==", regData.category));
+                    const snapshot = await getDocs(q);
+                    const batch = writeBatch(window.db);
+                    
+                    snapshot.docs.forEach((docSnap) => {
+                        batch.delete(docSnap.ref);
+                    });
+                    
+                    // Add new
+                    const newDocRef = doc(regsRef);
+                    batch.set(newDocRef, { ...regData, timestamp: Date.now(), createdBy: user.uid });
+                    
+                    await batch.commit();
+                    showNotification("Pendaftaran atlet berjaya disimpan!", 'success');
+                    return true;
+                } catch (error) {
+                    console.error("Reg error:", error);
+                    showNotification("Gagal menyimpan pendaftaran.", 'error');
+                    return false;
+                }
+            },
+
+            // Update Schedule Status
+            updateScheduleStatus: async (id, newStatus) => {
+                 if (!user || !window.db) return;
+                 try {
+                     const docRef = doc(window.db, 'artifacts', window.appId, 'public', 'data', 'event_schedule', id);
+                     await setDoc(docRef, { status: newStatus }, { merge: true });
+                 } catch (error) {
+                     console.error("Update schedule err:", error);
+                     showNotification("Gagal mengemaskini jadual.", 'error');
+                 }
+            },
+
             deleteRecordData: async (id) => {
                 if (!user || !window.db) return;
                 try {
@@ -129,7 +194,6 @@
                     await deleteDoc(docRef);
                     showNotification("Rekod telah dipadam.", 'success');
                 } catch (error) {
-                    console.error("Delete error:", error);
                     showNotification("Gagal memadam data.", 'error');
                 }
             },
@@ -139,26 +203,364 @@
                     const recordsRef = collection(window.db, 'artifacts', window.appId, 'public', 'data', 'sports_records');
                     const snapshot = await getDocs(recordsRef);
                     const batch = writeBatch(window.db);
-                    
-                    snapshot.docs.forEach((docSnap) => {
-                        batch.delete(docSnap.ref);
-                    });
-                    
+                    snapshot.docs.forEach(docSnap => batch.delete(docSnap.ref));
                     await batch.commit();
                     showNotification("Semua rekod telah dipadamkan sepenuhnya.", 'success');
                 } catch (error) {
-                    console.error("Delete All error:", error);
                     showNotification("Gagal memadam semua data.", 'error');
                 }
             }
         };
 
-        // Initial setup on load
+        // Initialize default schedule items
+        async function initDefaultSchedule() {
+            const defaultItems = [
+                { time: "08:00 AM", eventName: "Acara 80M Akhir (Tahun 1 & 2)", status: "pending", order: 1 },
+                { time: "08:30 AM", eventName: "Acara 100M Akhir (Tahun 4, 5, 6)", status: "pending", order: 2 },
+                { time: "09:00 AM", eventName: "Acara 200M Akhir (Tahun 4, 5, 6)", status: "pending", order: 3 },
+                { time: "09:30 AM", eventName: "Acara Sukaneka: Terompah Gergasi (P)", status: "pending", order: 4 },
+                { time: "10:00 AM", eventName: "REHAT / KUDAPAN", status: "pending", order: 5 },
+                { time: "10:30 AM", eventName: "Acara Sukaneka: Tarik Tali (L)", status: "pending", order: 6 },
+                { time: "11:00 AM", eventName: "Acara 4x100M Akhir", status: "pending", order: 7 },
+                { time: "11:45 AM", eventName: "Penyampaian Hadiah & Penutup", status: "pending", order: 8 }
+            ];
+            const scheduleRef = collection(window.db, 'artifacts', window.appId, 'public', 'data', 'event_schedule');
+            const batch = writeBatch(window.db);
+            
+            defaultItems.forEach(item => {
+                const newDoc = doc(scheduleRef);
+                batch.set(newDoc, item);
+            });
+            await batch.commit();
+        }
+
+        // Raw Data from Word File parsed into memory
+        const rawStudentData = `
+RUMAH SUKAN: TEMENGGUNG (HIJAU)
+KU NUR AIRA KAISARA BINTI KU SOFIAN - 1 BESTARI (P)
+MUAZARA SHAFIYAH BINTI MUHSANI - 1 BESTARI (P)
+MUHAMAD AQEEF ARRIAN BIN ABDUL AZIM - 1 BESTARI (L)
+MUHAMMAD ANAQI AMSYAR BIN RANO KARNO - 1 BESTARI (L)
+NUR DAHLIA FARHANI BINTI ABDULLAH - 1 BESTARI (P)
+NUR QASEH FATHIAH BINTI AMIRUL RIDZWAN - 1 BESTARI (P)
+MEGAT MUHAMMAD ADZHIIM BIN MEGAT MUHAMMAD SYUKRI - 1 BIJAK (L)
+MOHAMMAD RAMADHAN BIN MOHAMMAD NIZAMUDDIN - 1 BIJAK (L)
+MUHAMMAD ARIQ ARYAN BIN ROSAZNISHAM - 1 BIJAK (L)
+NOR IZZARA FATIHAH BINTI ABDUL RAHMAN - 1 BIJAK (P)
+NUR AKILA FARISSYA BINTI MUHAMMAD AMSYAR - 1 BIJAK (P)
+MUHAMMAD AIDIY NAZHEEF BIN MOHD SAIFUL RIZAL - 2 BESTARI (L)
+MUHAMMAD AISY WAFIY BIN MOHD ZARIF - 2 BESTARI (L)
+NUR RAYSHA SUMAYYAH BINTI ROHIZAN - 2 BESTARI (P)
+MUHAMMAD ADIB ZIQRI BIN AHMAD ZULKHOIRY - 2 BIJAK (L)
+MUHAMMAD AFEEF HARRIS BIN MOHD AMIN - 2 BIJAK (L)
+MUHAMMAD IMAN QHALIFF BIN ABDUL MUIZ - 2 BIJAK (L)
+MUHAMMAD SYAMIM AQEEF BIN RISYAM - 2 BIJAK (L)
+MUHAMMAD SYAWAL BIN MOHD BALKIS - 2 BIJAK (L)
+MUHAMMAD TAUFIQ BIN MOHD RIZAN - 2 BIJAK (L)
+MUHAMMAD ZIQRI BIN MUHAMMAD ZAIDI - 2 BIJAK (L)
+NUR ARISSA SOFEAA BINTI MOHD FAIZAL - 2 BIJAK (P)
+NUR AUNI QAISARA BINTI MUHAMMAD ASRI - 2 BIJAK (P)
+NUR HANIS QALESYA BINTI RASHIDY - 2 BIJAK (P)
+PUTERI ANNISA FAIHA BINTI ABDUL RAHMAN - 2 BIJAK (P)
+PUTRI NUR ADRIANA BINTI MUHAMMAD ZHIROD - 2 BIJAK (P)
+SERI HANI BINTI SHAIFUL SHUAIDI - 2 BIJAK (P)
+AIRIS INARA AISY - 3 BESTARI (P)
+AURORA MALAIKA BINTI MUHAMAD FAIZAL - 3 BESTARI (P)
+DANISH RAYYAN BIN MUHAMMAD IZWAN - 3 BESTARI (L)
+NUR AAIRA SAFIYYA BINTI MOHAMAD REDZUAN - 3 BESTARI (P)
+AHMAD ISKANDAR BIN MOHD SHAHIDAN - 3 BIJAK (L)
+MUHAMMAD ARYAN DARWISY BIN MARKHAIRIL AZMAN - 3 BIJAK (L)
+MUHAMMAD DAYYAN AYDEN BIN MUHAMMAD SHAFIZI - 3 BIJAK (L)
+MUHAMMAD IMAN FARHAN BIN NURUL HISAM - 3 BIJAK (L)
+NUR ARISHA SAFIYA BINTI MOHD HAMIZI - 3 BIJAK (P)
+NUR JANNAH BINTI SARIMAN - 3 BIJAK (P)
+RAISHA ADAWIYAH BINTI UMMAR SHAHAFF - 3 BIJAK (P)
+AISYAH NADHIRA BINTI FAKHRORAZI - 4 BESTARI (P)
+MUHAMMAD HARRAZ AMSYAR ABDUL MANAF - 4 BESTARI (L)
+NUR FATEHAH BINTI MOHD ALIF - 4 BESTARI (P)
+MUHAMMAD ASSAF KHALIFAH BIN ROSYAZI - 4 BIJAK (L)
+MUHAMMAD FATTAH ALI BIN MUHAMAD FUAD - 4 BIJAK (L)
+MUHAMMAD IMAN NAUFAL BIN MOHD NAZRI - 4 BIJAK (L)
+MUHAMMAD SYAMIL RIDWAN BIN RAMLI - 4 BIJAK (L)
+MUHAMMAD THAQIF SYAFI BIN MD NASIR - 4 BIJAK (L)
+NUR FATHIA BINTI MOHD FIRDAUS - 4 BIJAK (P)
+NUR DAMIA QAISARA BINTI MUHAMMAD ASRI - 5 BESTARI (P)
+ANIS NUR FARISYA BINTI KHAIRUL NIZAM - 5 BIJAK (P)
+MUHAMAD AFIQ FIRDAUS BIN MOHD NORDIN - 5 BIJAK (L)
+MUHAMMAD AMEER HAZIQ BIN MUHD SYAHRIL - 5 BIJAK (L)
+MUHAMMAD ANIF ASYARAF BIN ABD KADIR - 5 BIJAK (L)
+MUHAMMAD DANIAL RIZQI BIN MUHAMMAD IZWAN - 5 BIJAK (L)
+MUHAMMAD FAYYADH NAUFAL BIN MOHD NAZRI - 5 BIJAK (L)
+NUR SYAFIRA BATRISYA BINTI MOHD IZWAN - 5 BIJAK (P)
+ADIB KHALIS BIN SAYUTI - 6 BESTARI (L)
+MUHAMMAD AFIQ QUSYAIRI BIN KHALIL - 6 BESTARI (L)
+MUHAMMAD AMMAR AZWAR BIN MOHD LATIF - 6 BESTARI (L)
+MUHAMMAD ARIQ AFFANDI BIN NOR'AMIRRUL - 6 BESTARI (L)
+MUHAMMAD RAYYAN ISKANDAR BIN MOHD SHAHRIL - 6 BESTARI (L)
+NIA DIANDRA SAFIEYA BINTI MD SAMSARIZAN - 6 BESTARI (P)
+NUR AMNI INSYIRAH BINTI MOHD ALIF - 6 BESTARI (P)
+AYDUHA HUWAIDA BINTI NUAR SHAIPUL - 6 BIJAK (P)
+LILY DELISHA AISY BINTI MOHD FAIZAL - 6 BIJAK (P)
+MOHAMAD IKRAM BIN MOHAMAD JASNI - 6 BIJAK (L)
+MUHAMMAD AFIQ BIN AIZRIAN - 6 BIJAK (L)
+MUHAMMAD RAYYAN BIN UMMAR SHAHAFF - 6 BIJAK (L)
+NUR ZAHRA SYAFIYA BINTI MOHD IZWAN - 6 BIJAK (P)
+SITI NUR ZAFEERAH BINTI MAHDZIR - 6 BIJAK (P)
+RUMAH SUKAN: SYAHBANDAR (MERAH)
+AHMAD ISKANDAR ANAQI BIN MUHAMAD FAIZAL - 1 BESTARI (L)
+DHIYA AYUNI BINTI DHIYAUDDIN AZRI EJIM - 1 BESTARI (P)
+MUAZ ZIKRI BIN ZAIWAWI - 1 BESTARI (L)
+MUHAMMAD WAZEIN AL FATEH BIN MOHD RIZAL - 1 BESTARI (L)
+NUR AYRA DAYANA BINTI MARKHAIRIL AZMAN - 1 BESTARI (P)
+NUR INAS SOLEHAH BINTI SUSA JALIL SOLIHIN - 1 BESTARI (P)
+ARYAN HAZIQ BIN MOHD AZRI - 1 BIJAK (L)
+KHAIRUL AMZAR BIN MOHD KHAIRUL AZHAR - 1 BIJAK (L)
+MUHAMMAD AQIL FIRASH BIN SHAMSHUL - 1 BIJAK (L)
+NAZMIA INSYIRAH BINTI MOHD NAZIR - 1 BIJAK (P)
+NUR AIREEN QAISARA BINTI MOHAMAD REDZUAN - 1 BIJAK (P)
+NUR NIA ZALESYA BINTI MUHAMAD HAFIDZUL - 1 BIJAK (P)
+MUHAMAD NOOR ZAIDAN BIN MOHD ZULHAIMI - 2 BESTARI (L)
+MUHAMMAD AALI IERFAN BIN ROSHIDI SHAARI - 2 BESTARI (L)
+MUHAMMAD AKID ARYAN BIN ROSAZNISHAM - 2 BESTARI (L)
+MUHAMMAD AQIL YUSUF BIN MOHAMAD ZAMANI - 2 BESTARI (L)
+NUR AISYAH DHANIYAH BINTI MUHAMMAD FUZIR - 2 BESTARI (P)
+NUR RAISHA INARA BINTI MOHAMAD FAISAL - 2 BESTARI (P)
+ANNIRA TASNIM BINTI NUAR SHAIPUL - 2 BIJAK (P)
+MUHAMAD ADRIAN MIKAEL BIN MOHD NASRUL - 2 BIJAK (L)
+MUHAMMAD AQIL DANISH BIN FAZIL - 2 BIJAK (L)
+MUHAMMAD AL-HAFEEZ BIN MOHD LUKMAN - 2 BIJAK (L)
+MUHAMMAD AMMAR ZAQUAN BIN MOHD RIZAN - 2 BIJAK (L)
+NUR AISYAH BINTI MOHD NORDIN - 2 BIJAK (P)
+MOHAMAD AZRIEL AKIF BIN MOHAMAD AZLI - 3 BESTARI (L)
+NAUFAL UBAIDILLAH BIN MOHAMAD AZRIN - 3 BESTARI (L)
+NUR AQEELA IRDINA BINTI MOHD FADZLI - 3 BESTARI (P)
+NUR HANI ANNISA BINTI GHAIROSAZMIZAM - 3 BESTARI (P)
+RANIA ZULAIKHA BINTI SHAHRUNNIZAM - 3 BESTARI (P)
+TALHAH UBAIDILLAH BIN MOHAMAD AZRIN - 3 BESTARI (L)
+ALANA ALYSHA BINTI MOHD FAIZAL - 3 BIJAK (P)
+MUHAMMAD AMMAR UWAIS BIN MOHD RUSLAN - 3 BIJAK (L)
+MUHAMMAD FARISH RAYQAL BIN MOHD FAUZI - 3 BIJAK (L)
+MUHAMMAD RAYYAN NAFIS BIN MOHD NAZRIN - 3 BIJAK (L)
+NUR A'INA YASIRAH BINTI YUSRI - 3 BIJAK (P)
+NUR FITRAH HANAA BINTI AZIMI - 3 BIJAK (P)
+ANNUR FALISYA KHAYLA BINTI AHMAD FIRDUS - 4 BESTARI (P)
+DHIYA RIZQI BIN DHIYAUDDIN AZRI EJIM - 4 BESTARI (L)
+FAIRUZ SOFEA BINTI FAIZRUL NIZAM - 4 BESTARI (P)
+MUHAMMAD ZIKIRRULLAH BIN ZAINORIZAM - 4 BESTARI (L)
+NAJYA SAFIYA BINTI MOHD AZRI - 4 BESTARI (P)
+NUR AIRIS ARISSA BINTI SHAMSHUL - 4 BESTARI (P)
+ALISHA IZZARA BINTI NORSHAMSIDAR - 4 BIJAK (P)
+AMMAR ASHRAF BIN NUAR SHAIPUL - 4 BIJAK (L)
+MUHAMMAD ADAM BIN AIZRIAN - 4 BIJAK (L)
+MUHAMMAD NUR FARIS HAKEM BIN MOHD FARID - 4 BIJAK (L)
+MUHAMMAD RAYYAN NAUFAL BIN MOHD NAZRIN - 4 BIJAK (L)
+AFFAN HADIF BIN HASRUL NIZAM - 5 BESTARI (L)
+ARISSA NUR SOFIA BINTI ABDULLAH SANI - 5 BESTARI (P)
+MUHAMAD ARIF NAUFAL BIN MOHD ZAMBERI - 5 BESTARI (L)
+MUHAMMAD NAFEES BIN NIK EFENDI - 5 BESTARI (L)
+NUR HIDAYATUSSAKINAH BINTI NASRUDDIN - 5 BESTARI (P)
+SITI NUR SAFAWATI BINTI MUHAMAD NAJIB - 5 BESTARI (P)
+WAFY MUQRI BIN AZMI - 5 BESTARI (L)
+MUHAMMAD AMMAR ELMAN BIN MUHAMMAD HAFIZ - 5 BIJAK (L)
+MUHAMMAD ARISH RIFQI BIN MOHD HERMAN - 5 BIJAK (L)
+MUHAMMAD HAMIZAN BIN YUSOF - 5 BIJAK (L)
+NUR ADRA AISHAH BINTI MUHAMMAD FADZIL - 5 BIJAK (P)
+NUR ALYA FARZANA BINTI ABDUL MALIK - 5 BIJAK (P)
+NUR ZARA NADIA BINTI RIDUWAN - 5 BIJAK (P)
+AHMAD AMMAR ZULFAN BIN AHMAD ZULKHOIRY - 6 BESTARI (L)
+MUHAMMAD AMMAR WAFIY BIN MOHD NAZIR - 6 BESTARI (L)
+MUHAMMAD SYAWAL MIFZAL BIN SHAHRULNIZAM - 6 BESTARI (L)
+NUR ANIS NAJWA BINTI MUHAMMAD RIZAL - 6 BESTARI (P)
+NURNAJLA SOFEA BINTI SUSA JALIL SOLIHIN - 6 BESTARI (P)
+MUHAMAD KHALISH RAYYAN BIN MUHAMAD KHUSAIRI - 6 BIJAK (L)
+MUHAMMAD AKIF NAUFAL BIN MUHAMAD RIZAL - 6 BIJAK (L)
+MUHAMMAD FARISH FAIZAL BIN ABDUL MUIZ - 6 BIJAK (L)
+MUHAMMAD HADEEF ZAFRI KHALISH BIN ABDULLAH SH. - 6 BIJAK (L)
+NUR AFRINA SYAZWANI BINTI MOHAMMAD MASRI - 6 BIJAK (P)
+SUCI HANA BINTI SHAIFUL SHUAIDI - 6 BIJAK (P)
+RUMAH SUKAN: LAKSAMANA (BIRU)
+MUHAMMAD AQIEFF FIRASH BIN MOHD FADLY - 1 BESTARI (L)
+MUHAMMAD SYAFIQ BIN MUHAMAD FUAD - 1 BESTARI (L)
+NUR DHIA AQEELA BINTI MUHD SYAHRIL - 1 BESTARI (P)
+NUR SYAZANA MADIHA BINTI SHAHRULNIZAM - 1 BESTARI (P)
+PUTERA MIKHAIL BIN ABDUL FATTAH - 1 BESTARI (L)
+MUHAMMAD AARIZ MUAZ BIN SHAIRUL IZIAD - 1 BIJAK (L)
+MUHAMMAD ARISH AFIF BIN MOHD HERMAN - 1 BIJAK (L)
+MUHAMMAD FATEH BIN AHMAD FAUHAT - 1 BIJAK (L)
+MUHAMMAD IZZ RAYYAN BIN KHAIRULAMIRIN - 1 BIJAK (L)
+NUR TIARA SOFEA BINTI OSMAN - 1 BIJAK (P)
+PUTERI AFRINA QAISARA BINTI ABDULLAH - 1 BIJAK (P)
+QASEH NUR ELLYANI BINTI ABDUL MUIZ - 1 BIJAK (P)
+FEZRUL SAIF BIN FAIZRUL NIZAM - 2 BESTARI (L)
+HARRAZ MIKAIL BIN BUDIMAN - 2 BESTARI (L)
+MOHAMMAD AREEZ AMSYAR BIN MOHD AKMAL - 2 BESTARI (L)
+MUHAMMAD KHAIROL ARYEAN BIN MOHD KHAIROL ANUAR - 2 BESTARI (L)
+MUHAMMAD NAFIS SHAHRAN BIN SHAHRIL ANUAR - 2 BESTARI (L)
+MUHAMMAD NUR IMAN ZAFRI BIN ZAINORIZAM - 2 BESTARI (L)
+MUHAMMAD RIFQI UKAIL BIN ROKIEPERO - 2 BESTARI (L)
+NUR ADRA SYAHANNA BINTI MUHAMMAD SYARAFI - 2 BESTARI (P)
+NUR AFYA SYAHANNA BINTI MUHAMMAD SYARAFI - 2 BESTARI (P)
+NUR ZARA ADRIANA BINTI ABDUL RAHMAN - 2 BESTARI (P)
+NURUL HANAN HUMAIRA BINTI MOHD LOKMAN - 2 BESTARI (P)
+MOHAMMAD DANIAL DAYYAN BIN ABDULLAH - 2 BIJAK (L)
+AYRA ARISSA BINTI AZWANDI - 3 BESTARI (P)
+LILY HANA BINTI ABDUL RAHMAN - 3 BESTARI (P)
+MIFZAL HAIKAL BIN MAD HUSSIN - 3 BESTARI (L)
+NUR ANISAH NABIHAH BINTI MUHAMAD RIZAL - 3 BESTARI (P)
+MUHAMMAD HARAZ MIQAIL BIN MOHD SHAHROL AMIR - 3 BIJAK (L)
+MUHAMMAD ZULFIQAR AIMAN BIN MUHAMMAD ZULHISYAM - 3 BIJAK (L)
+NUR ALYAA SOFEA BINTI RASSIDI - 3 BIJAK (P)
+NUR FITHRAH HUMAIRA BINTI MOHD SHAIFUL AFFENDI - 3 BIJAK (P)
+NUR JANNAH BINTI MOHD BALKIS - 3 BIJAK (P)
+NUR ZULAIKHA FARISHA BINTI MOHD FAIZAL - 3 BIJAK (P)
+MUHAMMAD ARYAN BIN ABDULLAH - 4 BESTARI (L)
+NUR ALIA AQILAH BINTI FAIZAL AZIZI - 4 BESTARI (P)
+UQAIL HANAFI BIN ABDUL FATTAH - 4 BESTARI (L)
+WAN CHEMPAKA ARAANIEA MEGAT MOHD ROHAIZAN - 4 BESTARI (P)
+FATHUL FAWWAZ BIN MOHD KHAIRULNIZAM - 4 BIJAK (L)
+FATIN INSYIRAH BINTI MOHD FUAT - 4 BIJAK (P)
+HARRAZ IMAN BIN MOHAMMAD HASRUL NIZAM - 4 BIJAK (L)
+HARRAZ NUFAEL BIN OTHMAN - 4 BIJAK (L)
+IMAN QALISH BIN MOHD TAMIMI NABIL FIKRI - 4 BIJAK (L)
+MUHAMMAD AMIN BIN MUHAMMAD - 4 BIJAK (L)
+PUTERI DAMIA RAMADHINA BINTI RODZI - 4 BIJAK (P)
+ADWA HUSNA BINTI MUHD ZAIRUL RIDZUAN - 5 BESTARI (P)
+MUHAMMAD AZIQ IRSHAD BIN ABDUL AZIZ - 5 BESTARI (L)
+NUR AINUL BATRISYA BINTI MOHD LUKMAN - 5 BESTARI (P)
+NUR ALYSSA IZZARA BINTI MOHD NIZAM - 5 BESTARI (P)
+NUR ZARIFF SYAUQINA BINTI MOHD ZAIFUL SHAHRIN - 5 BESTARI (P)
+SITI ZARA ARISSA BINTI MUHAMAD KHAIRIE - 5 BESTARI (P)
+MUHAMMAD AFIF FAWWAZ BIN MOHAMMAD FAUZI - 5 BIJAK (L)
+MUHAMMAD AMMAR RAYYAN BIN ABDULLAH - 5 BIJAK (L)
+MUHAMMAD KHAIRULLAH BIN KHAIRUL IZWAN - 5 BIJAK (L)
+MUHAMMAD RAYYAN MUAZ BIN MOHAMED SHAFIE - 5 BIJAK (L)
+NUR QAIREEN AMNI BINTI MOHAMAD AZRIN - 5 BIJAK (P)
+AMANDA FEEZARA BINTI MUHAMAD FAIZAL - 6 BESTARI (P)
+MIFZAL HAIDAR BIN MAD HUSSIN - 6 BESTARI (L)
+MUHAMMAD 'IZZ ZAYYAN BIN MOHD SHAFIE - 6 BESTARI (L)
+MUHAMMAD IMAN AQEEF BIN MOHD ROZLAN - 6 BESTARI (L)
+NUR AYRA NAFISSA BINTI ABDUL AZIM - 6 BESTARI (P)
+NUR DALILI QISTINA BINTI MOHD LAWI - 6 BESTARI (P)
+NURUL SYIFAA BINTI FENDY - 6 BESTARI (P)
+SHAHFIRAZ ISKANDAR BIN MOHD AMER - 6 BESTARI (L)
+MUHAMMAD ADAM KIFLI BIN ABDULLAH - 6 BIJAK (L)
+MUHAMMAD ALIF HAIKAL BIN RASHIDAN - 6 BIJAK (L)
+MUHAMMAD FIRAS NAUFAL BIN MOHD NASIR - 6 BIJAK (L)
+NUR ATIKAH UMAIRAH BINTI MOHD ADELI - 6 BIJAK (P)
+RUMAH SUKAN: BENDAHARA (KUNING)
+AARIZ DANIEL ZAFRIL BIN ABU SUNAI - 1 BESTARI (L)
+AIRA INSYIRAH BINTI NORSHAMSIDAR - 1 BESTARI (P)
+EMBUN ADRA MARISSA BINTI MOHD ZUKI - 1 BESTARI (P)
+HADIF ISSA BIN MOHAMMAD HASRUL NIZAM - 1 BESTARI (L)
+MUHAMMAD FAEQ AQID BIN MOHD YUSRI - 1 BESTARI (L)
+NUR AINATUL MARDIYAH BINTI ISMAIL - 1 BESTARI (P)
+NUR HAYFA BINTI RIZUN - 1 BESTARI (P)
+IMAN THAQIF BIN MOHD TAMIMI NABIL FIKRI - 1 BIJAK (L)
+MUHAMMAD ADAM RIZQY BIN MOHAMMAD RUSDI - 1 BIJAK (L)
+NAURA AFEEYA BINTI MOHD HARRIS - 1 BIJAK (P)
+NUR AFRINA DELISHA BINTI AMIZULKHEZER - 1 BIJAK (P)
+AATHIF MIRZA BIN MOHD MUHAIMIN - 2 BESTARI (L)
+AIDEED NAQIF BIN ZULKEFLI - 2 BESTARI (L)
+NOR FATHIA BINTI MOHD FAZRUL - 2 BESTARI (P)
+NURIN FARWIZAH ALFANISA BINTI MOHAMMAD FAUZI - 2 BESTARI (P)
+NURYN KHAYLA BINTI MOHD NURIL ISMAR - 2 BESTARI (P)
+SITI MARYAM EMELIN HANI BINTI MEH - 2 BESTARI (P)
+ALIFF IRSYAD BIN MOHD NIZAM - 2 BIJAK (L)
+ANIQ KHALISH BIN SAYUTI - 2 BIJAK (L)
+MUHAMMAD ARASH MIRZA BIN MD SAMSARIZAN - 2 BIJAK (L)
+MUHAMMAD BADRUL HAKIM BIN BAKHTIAR - 2 BIJAK (L)
+MUHAMMAD DANISH ADHA BIN MUHAMAD KHAIRIE - 2 BIJAK (L)
+MUHAMMAD DANISH AFEEF BIN MOHD SAIFUL - 2 BIJAK (L)
+MUHAMMAD SHAQIL BIN MUHAMMAD SHAHRIL - 2 BIJAK (L)
+NIK AAFIYAH NAFEESA BINTI NIK AZMAN - 2 BIJAK (P)
+AMANDA SAFIYYA BINTI MOHD AZRI - 3 BESTARI (P)
+AMZAR DARWISY BIN ABDUL RAZAK - 3 BESTARI (L)
+AQILAH UMAIRAH BINTI MOHAMAD HAFIZ - 3 BESTARI (P)
+MUHAMMAD AQIL HAFIY BIN ABU HASAN - 3 BESTARI (L)
+MUHAMMAD RIZQIN HAZIQ BIN RASHIDY - 3 BESTARI (L)
+NUR AKIFA NAIRA BINTI MOHD AMAR - 3 BESTARI (P)
+NUR ERINKA DARWISYAH BINTI ABDULLAH - 3 BESTARI (P)
+NUR SYIFA MEDINA BINTI ABDUL RAHIM - 3 BESTARI (P)
+NURSHAFINA BINTI MUHAMAD TOEF - 3 BESTARI (P)
+SHARIFAH NUR ZULAIKHA BINTI SYED MUHAMAD ZAKRY - 3 BESTARI (P)
+MOHAMAD AKIEFF NAUFAL BIN MOHAMAD FITRI - 3 BIJAK (L)
+MUHAMMAD FAUZAN BIN MOHD FARUQI - 3 BIJAK (L)
+MUHAMMAD ALIF NADZHAN BIN MOHD NADZREE - 4 BESTARI (L)
+MUHAMMAD FARIS RAYYAN BIN MOHAMAD FAISAL - 4 BESTARI (L)
+MUHAMMAD KHALISH AQIB BIN MOHD YUSRI - 4 BESTARI (L)
+NUR AMRINA ROSYADA BINTI MOHD REDHA - 4 BESTARI (P)
+NUR DAMIA BINTI MOHD HIZANI - 4 BESTARI (P)
+NUR DINI HUSNINA BINTI MOHD SYHAUKHI - 4 BESTARI (P)
+MUHAMMAD AKID FIRASH MUHAMMAD AMSYAR - 4 BIJAK (L)
+MUHAMMAD AKIL SAZWAN BIN ROSMAINI - 4 BIJAK (L)
+MUHAMMAD ZHARIF BIN MOHD ZARUL HUZAIMIE - 4 BIJAK (L)
+NUR AISY SYIFAA BINTI ABDUL FATTAH - 4 BIJAK (P)
+AFRA DHIA ZAHRA BINTI AHMAD ZULKHOIRY - 5 BESTARI (P)
+FIRAS ARYAN BIN AHMAD FAUHAT - 5 BESTARI (L)
+HANNAN SOFIYYAH BINTI MOHD AZUAN - 5 BESTARI (P)
+MUHAMMAD DHAIFAN RIFQI BIN FADZIL - 5 BESTARI (L)
+MUHAMMAD KHALISH THAQIF BIN MOHD NURIL ISMAR - 5 BESTARI (L)
+MUHAMMAD RAIQARL DARWISH BIN MOHD ZUKI - 5 BESTARI (L)
+MUHAMMAD WAFIY IRHAM BIN MOHD RIZAL - 5 BESTARI (L)
+NUR AQILAH HAFIYA BINTI MUHAMMAD FUZIR - 5 BESTARI (P)
+NURUL AINA NABILAH BINTI MOHD HIDAYAT - 5 BESTARI (P)
+ZARIF IRSYAD BIN ZARIL NAZRI - 5 BESTARI (L)
+AIMY ARISSA BINTI AZWANDI - 5 BIJAK (P)
+MIRZA EYZAREEL IZZWANDY BIN MASRI - 5 BIJAK (L)
+MUHAMMAD AFIF AMSYAR BIN NORAZLAN - 5 BIJAK (L)
+MUHAMMAD AFIQ DANIAL BIN MARKHAIRIL AZMAN - 5 BIJAK (L)
+MUHAMMAD AMMAR RAYYAN BIN MOHD LATIF - 5 BIJAK (L)
+NUR ALIYA FARHANA BINTI MOHD SHAHRIL - 5 BIJAK (P)
+NUR TASHINA ZALIKHA BINTI MOHD TARMIZI - 5 BIJAK (P)
+IMAN QAIS BIN MOHD TAMIMI NABIL FIKRI - 6 BESTARI (L)
+IWANA BATRISYIA BINTI SHAIFUL IZWAN - 6 BESTARI (P)
+NUR DAMIA KAISARA BINTI RAHMADI - 6 BESTARI (P)
+MUHAMMAD AFFIS RIZKY BIN MHD ZAMRI - 6 BIJAK (L)
+MUHAMMAD AQIL MUHAIMIN BIN MOHD ASZUWARDIE - 6 BIJAK (L)
+MUHAMMAD LUQMAN HAKIM BIN SUZALI - 6 BIJAK (L)
+MYA SAFFIYA BINTI MOHD SHAHROL AMIR - 6 BIJAK (P)
+NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
+`;
+
+        function parseStudents() {
+            let currentHouse = "";
+            const students = [];
+            const lines = rawStudentData.split('\n');
+            for(let line of lines) {
+                line = line.trim();
+                if(!line || line.startsWith("Jumlah Ahli:")) continue;
+                if(line.startsWith("RUMAH SUKAN:")) {
+                    currentHouse = line.replace("RUMAH SUKAN: ", "").trim();
+                    if(currentHouse.includes("TEMENGGUNG")) currentHouse = "Temenggung (Hijau)";
+                    else if(currentHouse.includes("SYAHBANDAR")) currentHouse = "Syahbandar (Merah)";
+                    else if(currentHouse.includes("LAKSAMANA")) currentHouse = "Laksamana (Biru)";
+                    else if(currentHouse.includes("BENDAHARA")) currentHouse = "Bendahara (Kuning)";
+                } else {
+                    const parts = line.split(' - ');
+                    if(parts.length >= 2) {
+                        const name = parts[0].trim();
+                        const classGender = parts[1].trim();
+                        const genderMatch = classGender.match(/\(([LP])\)/);
+                        const gender = genderMatch ? genderMatch[1] : "";
+                        const yearMatch = classGender.match(/^(\d)/);
+                        const year = yearMatch ? parseInt(yearMatch[1]) : 0;
+                        students.push({
+                            name: name,
+                            house: currentHouse,
+                            gender: gender === 'L' ? 'Lelaki' : 'Perempuan',
+                            year: year
+                        });
+                    }
+                }
+            }
+            return students;
+        }
+        window.allStudents = parseStudents();
+
         document.addEventListener('DOMContentLoaded', () => {
             lucide.createIcons();
-            // Start checking for db readiness to hide loader
             const loaderCheck = setInterval(() => {
-                if (isDbReady || !window.appId) { // Fallback if no firebase context
+                if (isDbReady || !window.appId) {
                     clearInterval(loaderCheck);
                     document.getElementById('loader').classList.add('hidden');
                     document.getElementById('main-content').classList.remove('hidden');
@@ -166,27 +568,44 @@
                 }
             }, 500);
         });
+
     </script>
     
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
         body { font-family: 'Inter', sans-serif; }
-        
-        .fade-in {
-            animation: fadeIn 0.3s ease-in-out;
-        }
+        .fade-in { animation: fadeIn 0.3s ease-in-out; }
         @keyframes fadeIn {
             from { opacity: 0; transform: translateY(10px); }
             to { opacity: 1; transform: translateY(0); }
+        }
+        .glowing-green {
+            box-shadow: 0 0 15px rgba(34, 197, 94, 0.6);
+            border-color: #22c55e !important;
+            animation: pulse-glow 2s infinite;
+        }
+        @keyframes pulse-glow {
+            0% { box-shadow: 0 0 10px rgba(34, 197, 94, 0.4); }
+            50% { box-shadow: 0 0 20px rgba(34, 197, 94, 0.8); }
+            100% { box-shadow: 0 0 10px rgba(34, 197, 94, 0.4); }
+        }
+        @media print {
+            body { background: white; padding: 0 !important; margin: 0 !important; }
+            header, .print-hide, #notification, button { display: none !important; }
+            #print-area { display: block !important; width: 100%; margin: 0; padding: 0; }
+            .shadow-sm, .shadow-md, .shadow-lg { box-shadow: none !important; }
+            .border { border-color: #ccc !important; }
+            .bg-white, .bg-slate-50, .bg-red-50, .bg-blue-50, .bg-yellow-50, .bg-emerald-50 { background: white !important; }
+            .rounded-xl, .rounded-2xl, .rounded-lg { border-radius: 2px !important; }
+            .print-break-inside-avoid { break-inside: avoid; }
         }
     </style>
 </head>
 <body class="min-h-screen bg-slate-50 font-sans text-slate-800 pb-20">
 
-    <!-- Store Current View State -->
     <input type="hidden" id="current-view" value="home">
 
-    <header class="bg-emerald-700 text-white p-4 shadow-md sticky top-0 z-10">
+    <header class="bg-emerald-700 text-white p-4 shadow-md sticky top-0 z-30">
         <div class="max-w-4xl mx-auto flex items-center justify-between">
             <div class="flex items-center gap-3">
                 <i data-lucide="trophy" class="w-8 h-8 text-yellow-300"></i>
@@ -207,41 +626,30 @@
     </div>
 
     <main class="max-w-4xl mx-auto p-4 relative">
-        
-        <!-- Loader -->
         <div id="loader" class="flex flex-col items-center justify-center py-20 text-emerald-600">
             <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-emerald-600 mb-4"></div>
             <p class="font-medium animate-pulse">Menyambung ke Pangkalan Data Cloud...</p>
         </div>
-
-        <!-- Dynamic Content Container -->
         <div id="main-content" class="hidden"></div>
-
     </main>
 
     <script>
-        // Utility Functions
         function showNotification(message, type = 'success') {
             const notifEl = document.getElementById('notification');
             const msgEl = document.getElementById('notif-msg');
             const iconEl = document.getElementById('notif-icon');
-            
             msgEl.textContent = message;
             
             if (type === 'success') {
-                notifEl.className = `fixed top-20 left-1/2 transform -translate-x-1/2 px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 animate-bounce border bg-green-100 border-green-500 text-green-800`;
+                notifEl.className = `fixed top-20 left-1/2 transform -translate-x-1/2 px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 border bg-green-100 border-green-500 text-green-800 fade-in`;
                 iconEl.setAttribute('data-lucide', 'check-circle-2');
             } else {
-                notifEl.className = `fixed top-20 left-1/2 transform -translate-x-1/2 px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 animate-bounce border bg-red-100 border-red-500 text-red-800`;
+                notifEl.className = `fixed top-20 left-1/2 transform -translate-x-1/2 px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 border bg-red-100 border-red-500 text-red-800 fade-in`;
                 iconEl.setAttribute('data-lucide', 'alert-circle');
             }
-            
             lucide.createIcons();
             notifEl.classList.remove('hidden');
-            
-            setTimeout(() => {
-                notifEl.classList.add('hidden');
-            }, 4000);
+            setTimeout(() => notifEl.classList.add('hidden'), 4000);
         }
 
         function changeView(viewName) {
@@ -259,22 +667,26 @@
                 if(viewName === 'admin_login') renderAdminLogin();
                 if(viewName === 'admin_dashboard') renderAdminDashboard();
                 if(viewName === 'final_results') renderFinalResults();
+                if(viewName === 'registration_form') renderRegistrationForm();
+                if(viewName === 'registration_list') renderRegistrationList();
+                if(viewName === 'schedule') renderSchedule();
             }
-            
-            // Re-initialize icons after rendering new content
             setTimeout(() => lucide.createIcons(), 50);
         }
 
         function renderHome() {
             const records = window.appContext ? window.appContext.getRecords() : [];
             const isAdmin = window.appContext ? window.appContext.getIsAdmin() : false;
+            const scheduleList = window.appContext ? window.appContext.getSchedule() : [];
             
-            // Calculate House Points
+            // Check for ongoing event
+            const ongoingEvent = scheduleList.find(s => s.status === 'ongoing');
+            
             const points = { 
-                Bendahara: {emas:0, perak:0, gangsa:0, keempat:0, mata:0, color:'bg-yellow-400', txtColor:'text-yellow-600', subtitle:'Kuning'},
-                Syahbandar: {emas:0, perak:0, gangsa:0, keempat:0, mata:0, color:'bg-red-500', txtColor:'text-red-600', subtitle:'Merah'}, 
-                Laksamana: {emas:0, perak:0, gangsa:0, keempat:0, mata:0, color:'bg-blue-500', txtColor:'text-blue-600', subtitle:'Biru'}, 
-                Temenggung: {emas:0, perak:0, gangsa:0, keempat:0, mata:0, color:'bg-emerald-500', txtColor:'text-emerald-600', subtitle:'Hijau'} 
+                Bendahara: {emas:0, perak:0, gangsa:0, keempat:0, sukantara:0, mata:0, color:'bg-yellow-400', txtColor:'text-yellow-600', subtitle:'Kuning'},
+                Syahbandar: {emas:0, perak:0, gangsa:0, keempat:0, sukantara:0, mata:0, color:'bg-red-500', txtColor:'text-red-600', subtitle:'Merah'}, 
+                Laksamana: {emas:0, perak:0, gangsa:0, keempat:0, sukantara:0, mata:0, color:'bg-blue-500', txtColor:'text-blue-600', subtitle:'Biru'}, 
+                Temenggung: {emas:0, perak:0, gangsa:0, keempat:0, sukantara:0, mata:0, color:'bg-emerald-500', txtColor:'text-emerald-600', subtitle:'Hijau'} 
             };
             
             records.forEach(r => {
@@ -286,15 +698,20 @@
                 else if (hStr.includes('Hijau') || hStr === 'Temenggung') h = 'Temenggung';
 
                 if (points[h]) {
-                    if (r.medal === 'Emas' || r.medal === 'Johan') { points[h].emas++; points[h].mata += 5; }
-                    if (r.medal === 'Perak' || r.medal === 'Naib Johan') { points[h].perak++; points[h].mata += 3; }
-                    if (r.medal === 'Gangsa' || r.medal === 'Ketiga') { points[h].gangsa++; points[h].mata += 2; }
-                    if (r.medal === 'Keempat') { points[h].keempat++; points[h].mata += 1; }
+                    if (r.type === 'sukantara') {
+                        let marks = parseInt(r.mataSukantara) || 0;
+                        points[h].sukantara += marks;
+                        points[h].mata += marks;
+                    } else {
+                        if (r.medal === 'Emas' || r.medal === 'Johan') { points[h].emas++; points[h].mata += 5; }
+                        if (r.medal === 'Perak' || r.medal === 'Naib Johan') { points[h].perak++; points[h].mata += 3; }
+                        if (r.medal === 'Gangsa' || r.medal === 'Ketiga') { points[h].gangsa++; points[h].mata += 2; }
+                        if (r.medal === 'Keempat') { points[h].keempat++; points[h].mata += 1; }
+                    }
                 }
             });
             
             const housePointsList = Object.entries(points).map(([name, data]) => ({name, ...data})).sort((a,b) => b.mata - a.mata);
-
             let houseHTML = '';
             housePointsList.forEach((house, idx) => {
                 const scaleClass = idx === 0 ? 'ring-2 ring-yellow-400 transform scale-105 z-10' : '';
@@ -308,45 +725,61 @@
                             <span class="bg-yellow-100 text-yellow-700 px-1.5 py-0.5 rounded">${house.emas}J</span>
                             <span class="bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">${house.perak}N</span>
                             <span class="bg-orange-100 text-orange-800 px-1.5 py-0.5 rounded">${house.gangsa}K3</span>
-                            <span class="bg-emerald-50 text-emerald-600 px-1.5 py-0.5 rounded border border-emerald-100">${house.keempat}K4</span>
                         </div>
+                        ${house.sukantara > 0 ? `<div class="mt-1 text-[10px] text-blue-600 font-bold z-10">+${house.sukantara} Sukantara</div>` : ''}
                     </div>
                 `;
             });
 
-            const content = `
+            document.getElementById('main-content').innerHTML = `
                 <div class="space-y-6 mt-4 fade-in">
-                    <div class="text-center space-y-2 mb-8 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                    <div class="text-center space-y-2 mb-6 bg-white p-6 rounded-2xl shadow-sm border border-slate-200 relative overflow-hidden">
+                        ${ongoingEvent ? `<div class="absolute top-0 left-0 right-0 bg-green-500 text-white text-xs font-bold py-1 animate-pulse">SEDANG BERLANGSUNG: ${ongoingEvent.eventName.toUpperCase()}</div><div class="pt-4"></div>` : ''}
                         <div class="flex justify-center mb-2"><i data-lucide="trophy" class="w-12 h-12 text-emerald-600"></i></div>
                         <h2 class="text-2xl font-bold text-slate-800">Kejohanan Olahraga Tahunan SK (Felda) Laka Selatan Ke-34</h2>
                         <p class="text-slate-500 text-sm">Status Data: Bersambung (Live Sync)</p>
                     </div>
 
+                    <!-- Butang Fungsi Pendaftaran & Jadual -->
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+                        <button onclick="changeView('registration_form')" class="bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 p-4 rounded-xl shadow-sm transition flex items-center justify-center gap-2 group">
+                            <i data-lucide="users" class="w-5 h-5 text-indigo-600 group-hover:scale-110 transition-transform"></i>
+                            <span class="font-bold text-sm text-indigo-900">Daftar Atlet</span>
+                        </button>
+                        <button onclick="changeView('registration_list')" class="bg-purple-50 border border-purple-200 hover:bg-purple-100 p-4 rounded-xl shadow-sm transition flex items-center justify-center gap-2 group">
+                            <i data-lucide="clipboard-list" class="w-5 h-5 text-purple-600 group-hover:scale-110 transition-transform"></i>
+                            <span class="font-bold text-sm text-purple-900">Cek Pendaftaran</span>
+                        </button>
+                        <button onclick="changeView('schedule')" class="bg-teal-50 border border-teal-200 hover:bg-teal-100 p-4 rounded-xl shadow-sm transition flex items-center justify-center gap-2 group">
+                            <i data-lucide="calendar-clock" class="w-5 h-5 text-teal-600 group-hover:scale-110 transition-transform"></i>
+                            <span class="font-bold text-sm text-teal-900">Jadual Live</span>
+                        </button>
+                    </div>
+
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <button onclick="changeView('form')" class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 hover:border-emerald-500 hover:shadow-md transition flex flex-col items-center gap-4 group">
                             <div class="bg-emerald-100 p-4 rounded-full group-hover:scale-110 transition-transform">
-                                <i data-lucide="user-plus" class="w-8 h-8 text-emerald-600"></i>
+                                <i data-lucide="medal" class="w-8 h-8 text-emerald-600"></i>
                             </div>
                             <div class="text-center">
-                                <h3 class="font-bold text-lg">Isi Data Pencapaian</h3>
-                                <p class="text-sm text-slate-500">Guru rekod pemenang acara di sini</p>
+                                <h3 class="font-bold text-lg">Rekod Keputusan Acara</h3>
+                                <p class="text-sm text-slate-500">Guru merekod pemenang akhir di sini</p>
                             </div>
                         </button>
-
                         <button onclick="changeView('ranking')" class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 hover:border-blue-500 hover:shadow-md transition flex flex-col items-center gap-4 group">
                             <div class="bg-blue-100 p-4 rounded-full group-hover:scale-110 transition-transform">
                                 <i data-lucide="list-ordered" class="w-8 h-8 text-blue-600"></i>
                             </div>
                             <div class="text-center">
                                 <h3 class="font-bold text-lg">Lihat Ranking Terkini</h3>
-                                <p class="text-sm text-slate-500">Kedudukan markah atlet secara 'Live'</p>
+                                <p class="text-sm text-slate-500">Kedudukan Olahragawan/wati</p>
                             </div>
                         </button>
                     </div>
 
                     <button onclick="changeView('final_results')" class="w-full bg-gradient-to-r from-amber-400 to-orange-500 text-white p-4 rounded-2xl shadow-md border border-orange-400 hover:shadow-lg transform transition hover:-translate-y-1 flex items-center justify-center gap-3 group">
                         <i data-lucide="award" class="w-7 h-7 group-hover:scale-110 transition-transform"></i>
-                        <span class="font-bold text-lg tracking-wide">LIHAT KEPUTUSAN AKHIR</span>
+                        <span class="font-bold text-lg tracking-wide">LIHAT KEPUTUSAN KESELURUHAN</span>
                     </button>
 
                     <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden mt-6">
@@ -361,12 +794,12 @@
 
                     <div class="mt-8 bg-slate-100 rounded-xl p-4 flex items-center justify-between shadow-inner">
                         <div>
-                            <p class="text-sm text-slate-500 font-medium">Jumlah Data Direkodkan</p>
+                            <p class="text-sm text-slate-500 font-medium">Jumlah Acara Direkodkan</p>
                             <p class="text-2xl font-bold text-slate-800">${records.length} <span class="text-base font-normal">acara</span></p>
                         </div>
                         <div class="flex flex-col items-end gap-2">
                             <button onclick="changeView('records')" class="text-emerald-600 text-sm font-medium hover:underline flex items-center gap-1">
-                                Lihat Semua Data
+                                Lihat Semua Rekod
                             </button>
                             <button onclick="changeView('${isAdmin ? 'admin_dashboard' : 'admin_login'}')" class="bg-slate-800 text-white text-xs px-3 py-1.5 rounded-md hover:bg-slate-700 flex items-center gap-1 shadow-sm transition">
                                 <i data-lucide="shield-alert" class="w-3 h-3"></i> Panel Admin
@@ -375,62 +808,361 @@
                     </div>
                 </div>
             `;
-            document.getElementById('main-content').innerHTML = content;
         }
+
+        function getFilteredAthletes(house, category) {
+            if(!house || !category) return [];
+            
+            let reqGender = category.startsWith('L') ? 'Lelaki' : (category.startsWith('P') ? 'Perempuan' : 'All');
+            let isTerbuka = category === 'Terbuka';
+            
+            return window.allStudents.filter(s => {
+                if(s.house !== house) return false;
+                if(!isTerbuka && reqGender !== 'All' && s.gender !== reqGender) return false;
+                
+                if(!isTerbuka) {
+                    if(category.includes('12')) return s.year === 6;
+                    if(category.includes('11')) return s.year === 4 || s.year === 5;
+                    if(category.includes('9')) return s.year === 3;
+                    if(category.includes('8')) return s.year === 1 || s.year === 2;
+                }
+                return true;
+            });
+        }
+
+        function renderRegistrationForm() {
+            const standardEvents = ["60M", "80M", "100M", "200M", "4x100M", "Lompat Jauh", "Lompat Tinggi", "Lontar Peluru", "Tarik Tali (Sukaneka L)", "Terompah Gergasi (Sukaneka P)"];
+            let eventOptions = `<option value="" disabled selected>-- Pilih Acara --</option>`;
+            standardEvents.forEach(ev => eventOptions += `<option value="${ev}">${ev}</option>`);
+
+            document.getElementById('main-content').innerHTML = `
+                <div class="bg-white rounded-2xl shadow-lg border border-indigo-200 overflow-hidden fade-in pb-10">
+                    <div class="bg-indigo-600 px-6 py-4 border-b border-indigo-700 flex items-center justify-between">
+                        <h2 class="font-bold text-lg text-white flex items-center gap-2"><i data-lucide="users" class="w-5 h-5"></i> Pendaftaran Atlet</h2>
+                        <button onclick="changeView('home')" class="text-indigo-100 hover:text-white"><i data-lucide="arrow-left" class="w-5 h-5"></i></button>
+                    </div>
+                    
+                    <form id="athlete-reg-form" class="p-6 space-y-6">
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium mb-1 text-slate-700">Rumah Sukan</label>
+                                <select id="r-house" onchange="generateAthleteInputs()" required class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-indigo-500 outline-none transition">
+                                    <option value="" disabled selected>-- Pilih Rumah --</option>
+                                    <option value="Syahbandar (Merah)">Syahbandar (Merah)</option>
+                                    <option value="Laksamana (Biru)">Laksamana (Biru)</option>
+                                    <option value="Bendahara (Kuning)">Bendahara (Kuning)</option>
+                                    <option value="Temenggung (Hijau)">Temenggung (Hijau)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium mb-1 text-slate-700">Kategori</label>
+                                <select id="r-category" onchange="generateAthleteInputs()" required class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-indigo-500 outline-none transition">
+                                    <option value="" disabled selected>-- Pilih Kategori --</option>
+                                    <option value="L12">L12 (Tahun 6 Lelaki)</option>
+                                    <option value="P12">P12 (Tahun 6 Perempuan)</option>
+                                    <option value="L11">L11 (Tahun 4 & 5 Lelaki)</option>
+                                    <option value="P11">P11 (Tahun 4 & 5 Perempuan)</option>
+                                    <option value="L9">L9 (Tahun 3 Lelaki)</option>
+                                    <option value="P9">P9 (Tahun 3 Perempuan)</option>
+                                    <option value="L8">L8 (Tahun 1 & 2 Lelaki)</option>
+                                    <option value="P8">P8 (Tahun 1 & 2 Perempuan)</option>
+                                    <option value="Terbuka">Terbuka (Sukaneka/Relay)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium mb-1 text-slate-700">Acara</label>
+                                <select id="r-event" onchange="generateAthleteInputs()" required class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-indigo-500 outline-none transition">
+                                    ${eventOptions}
+                                </select>
+                            </div>
+                        </div>
+
+                        <datalist id="athletes-datalist"></datalist>
+
+                        <div id="athletes-container" class="space-y-3 pt-4 border-t border-slate-100 hidden">
+                            <h3 class="text-sm font-bold text-indigo-700 uppercase tracking-wider mb-2">Senarai Nama Atlet</h3>
+                            <p class="text-xs text-slate-500 mb-4">Mula menaip nama atau pilih dari senarai jatuh-turun. Jika tiada, taipkan nama penuh secara manual.</p>
+                            <div id="dynamic-inputs" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+                        </div>
+
+                        <button type="submit" id="btn-submit-reg" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3.5 rounded-xl shadow-md transition-colors flex items-center justify-center gap-2 hidden">
+                            <i data-lucide="save" class="w-5 h-5"></i> Simpan Pendaftaran
+                        </button>
+                    </form>
+                </div>
+            `;
+        }
+
+        window.generateAthleteInputs = function() {
+            const house = document.getElementById('r-house').value;
+            const category = document.getElementById('r-category').value;
+            const event = document.getElementById('r-event').value;
+            
+            if(!house || !category || !event) return;
+
+            const filteredAthletes = getFilteredAthletes(house, category);
+            const dataList = document.getElementById('athletes-datalist');
+            dataList.innerHTML = filteredAthletes.map(a => `<option value="${a.name}">`).join('');
+
+            let count = 2;
+            if(event.includes('4x100M')) count = 4;
+            else if(event.includes('Tarik Tali')) count = 10;
+            else if(event.includes('Terompah Gergasi')) count = 3;
+
+            const container = document.getElementById('dynamic-inputs');
+            let html = '';
+            for(let i=1; i<=count; i++) {
+                html += `
+                    <div>
+                        <label class="block text-xs font-medium mb-1 text-slate-500">Atlet ${i}</label>
+                        <input type="text" name="athlete-name[]" list="athletes-datalist" ${i <= 2 && count !== 10 ? 'required' : ''} class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-indigo-500 outline-none uppercase text-sm transition" placeholder="Taip / Pilih Nama..." />
+                    </div>
+                `;
+            }
+            container.innerHTML = html;
+            
+            document.getElementById('athletes-container').classList.remove('hidden');
+            document.getElementById('btn-submit-reg').classList.remove('hidden');
+            
+            document.getElementById('athlete-reg-form').onsubmit = async (e) => {
+                e.preventDefault();
+                const inputs = Array.from(document.querySelectorAll('input[name="athlete-name[]"]'));
+                const names = inputs.map(inp => inp.value.trim().toUpperCase()).filter(n => n.length > 0);
+                
+                if(names.length === 0) {
+                    showNotification("Sila isi sekurang-kurangnya 1 nama atlet.", 'error');
+                    return;
+                }
+
+                const regData = { house: house, category: category, eventName: event, athletes: names };
+                const btn = document.getElementById('btn-submit-reg');
+                const origText = btn.innerHTML;
+                btn.innerHTML = `<div class="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div> Menyimpan...`;
+                btn.disabled = true;
+
+                if(window.appContext) {
+                    await window.appContext.addRegistrationData(regData);
+                    changeView('home');
+                }
+            };
+        }
+
+        function renderRegistrationList() {
+            const regs = window.appContext ? window.appContext.getRegistrations() : [];
+            const houses = ["Syahbandar (Merah)", "Laksamana (Biru)", "Bendahara (Kuning)", "Temenggung (Hijau)"];
+            
+            const grouped = {};
+            regs.forEach(r => {
+                const key = `${r.eventName} - ${r.category}`;
+                if(!grouped[key]) grouped[key] = {};
+                grouped[key][r.house] = r.athletes;
+            });
+
+            let listHTML = '';
+            
+            // SKEMA ACARA LENGKAP - Menjamin setiap kotak dipaparkan walaupun kosong
+            const schema = [
+                { name: "60M", cats: ["L8", "P8", "L9", "P9"], count: 2 },
+                { name: "80M", cats: ["L8", "P8", "L9", "P9"], count: 2 },
+                { name: "100M", cats: ["L11", "P11", "L12", "P12"], count: 2 },
+                { name: "200M", cats: ["L11", "P11", "L12", "P12"], count: 2 },
+                { name: "4x100M", cats: ["L11", "P11", "L12", "P12"], count: 4 },
+                { name: "Lompat Jauh", cats: ["L11", "P11", "L12", "P12"], count: 2 },
+                { name: "Lompat Tinggi", cats: ["L11", "P11", "L12", "P12"], count: 2 },
+                { name: "Lontar Peluru", cats: ["L11", "P11", "L12", "P12"], count: 2 },
+                { name: "Tarik Tali (Sukaneka L)", cats: ["Terbuka"], count: 10 },
+                { name: "Terompah Gergasi (Sukaneka P)", cats: ["Terbuka"], count: 3 }
+            ];
+
+            schema.forEach(ev => {
+                ev.cats.forEach(cat => {
+                    const key = `${ev.name} - ${cat}`;
+                    let houseBoxes = '';
+                    
+                    houses.forEach(h => {
+                        const athletes = grouped[key] && grouped[key][h] ? grouped[key][h] : [];
+                        let houseColor = 'bg-slate-50 border-slate-200';
+                        let headerColor = 'text-slate-700';
+                        if(h.includes('Merah')) { houseColor = 'bg-red-50 border-red-200'; headerColor = 'text-red-800'; }
+                        else if(h.includes('Biru')) { houseColor = 'bg-blue-50 border-blue-200'; headerColor = 'text-blue-800'; }
+                        else if(h.includes('Kuning')) { houseColor = 'bg-yellow-50 border-yellow-200'; headerColor = 'text-yellow-800'; }
+                        else if(h.includes('Hijau')) { houseColor = 'bg-emerald-50 border-emerald-200'; headerColor = 'text-emerald-800'; }
+
+                        let nameList = '';
+                        for(let i = 0; i < ev.count; i++) {
+                            let aName = athletes[i] || `<span class="text-slate-400 italic">[Kosong]</span>`;
+                            nameList += `<p class="text-[11px] font-medium text-slate-700 truncate py-1 border-b border-black/5 last:border-0">${i+1}. ${aName}</p>`;
+                        }
+
+                        houseBoxes += `
+                            <div class="border rounded-lg p-3 ${houseColor} shadow-sm print-break-inside-avoid">
+                                <h4 class="font-bold text-xs mb-2 border-b pb-1 border-black/10 ${headerColor}">${h}</h4>
+                                <div class="space-y-0.5">${nameList}</div>
+                            </div>
+                        `;
+                    });
+
+                    listHTML += `
+                        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 overflow-hidden print-break-inside-avoid mb-6">
+                            <h3 class="font-black text-base text-slate-800 border-b border-slate-100 pb-2 mb-4 uppercase tracking-wide text-indigo-900">${key}</h3>
+                            <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                                ${houseBoxes}
+                            </div>
+                        </div>
+                    `;
+                });
+            });
+
+            document.getElementById('main-content').innerHTML = `
+                <div class="space-y-6 fade-in pb-10" id="print-area">
+                    <div class="flex items-center justify-between print-hide">
+                        <h2 class="text-xl font-bold text-slate-800 flex items-center gap-2">
+                            <i data-lucide="clipboard-list" class="w-6 h-6 text-purple-600"></i> Semakan Pendaftaran
+                        </h2>
+                        <div class="flex gap-2">
+                            <button onclick="window.print()" class="bg-slate-800 text-white hover:bg-slate-700 px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 shadow-sm">
+                                <i data-lucide="printer" class="w-4 h-4"></i> Cetak
+                            </button>
+                            <button onclick="changeView('home')" class="bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-1 shadow-sm">
+                                <i data-lucide="arrow-left" class="w-4 h-4"></i> Utama
+                            </button>
+                        </div>
+                    </div>
+                    <div class="hidden print:block mb-4 text-center">
+                        <h1 class="text-2xl font-bold uppercase">Senarai Pendaftaran Atlet (Semua Acara)</h1>
+                        <p class="text-sm">Kejohanan Olahraga Tahunan SK Laka Selatan</p>
+                    </div>
+                    <div>
+                        ${listHTML}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderSchedule() {
+            const scheduleList = window.appContext ? window.appContext.getSchedule().sort((a,b) => a.order - b.order) : [];
+            const isAdmin = window.appContext ? window.appContext.getIsAdmin() : false;
+
+            let html = '';
+            scheduleList.forEach(item => {
+                let statusClasses = 'bg-white border-slate-200';
+                let icon = 'clock';
+                let iconColor = 'text-slate-400';
+                
+                if (item.status === 'ongoing') {
+                    statusClasses = 'bg-green-50 border-green-400 glowing-green transform scale-[1.02] z-10';
+                    icon = 'activity';
+                    iconColor = 'text-green-600 animate-pulse';
+                } else if (item.status === 'completed') {
+                    statusClasses = 'bg-slate-100 border-slate-200 opacity-60 grayscale';
+                    icon = 'check-circle-2';
+                    iconColor = 'text-slate-500';
+                }
+
+                let adminActions = '';
+                if(isAdmin) {
+                    adminActions = `
+                        <div class="mt-3 pt-3 border-t border-slate-200/50 flex gap-2 justify-end">
+                            <button onclick="appContext.updateScheduleStatus('${item.id}', 'pending')" class="text-[10px] px-2 py-1 rounded bg-slate-200 text-slate-600 hover:bg-slate-300">Belum Mula</button>
+                            <button onclick="appContext.updateScheduleStatus('${item.id}', 'ongoing')" class="text-[10px] px-2 py-1 rounded bg-green-200 text-green-800 hover:bg-green-300 font-bold">Sedang Berlangsung</button>
+                            <button onclick="appContext.updateScheduleStatus('${item.id}', 'completed')" class="text-[10px] px-2 py-1 rounded bg-slate-700 text-white hover:bg-slate-800">Selesai</button>
+                        </div>
+                    `;
+                }
+
+                html += `
+                    <div class="relative p-5 rounded-2xl border shadow-sm transition-all duration-300 ${statusClasses}">
+                        <div class="flex items-start gap-4">
+                            <div class="mt-1"><i data-lucide="${icon}" class="w-6 h-6 ${iconColor}"></i></div>
+                            <div class="flex-1">
+                                <p class="text-xs font-bold text-slate-500 mb-1">${item.time}</p>
+                                <h4 class="font-bold text-slate-800 uppercase ${item.status === 'completed' ? 'line-through decoration-slate-400' : ''}">${item.eventName}</h4>
+                                ${adminActions}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            });
+
+            document.getElementById('main-content').innerHTML = `
+                <div class="space-y-6 fade-in pb-10">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-teal-700 p-6 rounded-2xl shadow-md text-white">
+                        <div>
+                            <h2 class="text-xl font-bold flex items-center gap-2">
+                                <i data-lucide="calendar-clock" class="w-6 h-6 text-teal-200"></i> Jadual Acara (Live)
+                            </h2>
+                            <p class="text-teal-100 text-sm mt-1">Dikemaskini secara automatik</p>
+                        </div>
+                        <button onclick="changeView('home')" class="bg-teal-800 hover:bg-teal-900 border border-teal-600 px-4 py-2 rounded-lg text-sm font-semibold transition self-start sm:self-auto flex gap-2">
+                            <i data-lucide="arrow-left" class="w-4 h-4"></i> Utama
+                        </button>
+                    </div>
+
+                    ${isAdmin ? `<div class="bg-amber-100 text-amber-800 p-3 rounded-lg text-xs font-bold flex items-center gap-2 border border-amber-300"><i data-lucide="shield-alert" class="w-4 h-4"></i> Mod Admin: Mengawal status jadual.</div>` : ''}
+
+                    <div class="space-y-4">
+                        ${html}
+                    </div>
+                </div>
+            `;
+        }
+
+        window.updateFormDatalist = function() {
+            const house = document.getElementById('f-athleteHouse').value;
+            const cat = document.getElementById('f-category').value;
+            const filtered = getFilteredAthletes(house, cat);
+            const datalist = document.getElementById('f-athletes-datalist');
+            if(datalist) datalist.innerHTML = filtered.map(a => `<option value="${a.name}">`).join('');
+        };
+
+        window.toggleRekodType = function() {
+            const type = document.querySelector('input[name="rekod_type"]:checked').value;
+            if (type === 'sukantara') {
+                document.getElementById('form-acara').classList.add('hidden');
+                document.getElementById('form-sukantara').classList.remove('hidden');
+            } else {
+                document.getElementById('form-acara').classList.remove('hidden');
+                document.getElementById('form-sukantara').classList.add('hidden');
+            }
+        };
 
         function renderForm() {
             const savedTeacherName = localStorage.getItem('olahraga_teacherName') || '';
-            const savedTeacherRole = localStorage.getItem('olahraga_teacherRole') || '';
-            const standardEvents = ["60M", "80M", "100M", "200M", "400M", "800M", "1500M", "4x100M", "4x200M", "Lompat Jauh", "Lompat Tinggi", "Lontar Peluru", "Rejam Lembing", "Terompah Gergasi (Sukaneka P)", "Tarik Tali (Sukaneka L)"];
-            
+            const standardEvents = ["60M", "80M", "100M", "200M", "4x100M", "Lompat Jauh", "Lompat Tinggi", "Lontar Peluru", "Tarik Tali (Sukaneka L)", "Terompah Gergasi (Sukaneka P)"];
             let eventOptionsHTML = `<option value="" disabled selected>-- Pilih Acara --</option>`;
-            standardEvents.forEach(ev => {
-                eventOptionsHTML += `<option value="${ev}">${ev}</option>`;
-            });
-            eventOptionsHTML += `<option value="Lain-lain">LAIN-LAIN (Taip Sendiri)</option>`;
+            standardEvents.forEach(ev => eventOptionsHTML += `<option value="${ev}">${ev}</option>`);
 
-            const ageOptionsHTML = [12,11,10,9,8,7].map(num => `<option value="${num}">${num}</option>`).join('');
-            
             const content = `
                 <div class="bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden fade-in">
                     <div class="bg-emerald-600 px-6 py-4 border-b border-emerald-700 flex items-center justify-between">
-                        <h2 class="font-bold text-lg text-white">Borang Pencapaian Atlet</h2>
+                        <h2 class="font-bold text-lg text-white">Borang Keputusan</h2>
                         <button onclick="changeView('home')" class="text-emerald-100 hover:text-white"><i data-lucide="arrow-left" class="w-5 h-5"></i></button>
                     </div>
                     
                     <form id="record-form" class="p-6 space-y-6">
-                        <div id="form-error" class="hidden bg-red-50 text-red-600 p-3 rounded-lg text-sm font-medium border border-red-200 flex items-center gap-2">
-                            <i data-lucide="alert-circle" class="w-4 h-4"></i> <span id="form-error-text"></span>
-                        </div>
-
-                        <!-- Bahagian Guru -->
-                        <div class="space-y-4">
-                            <h3 class="text-sm font-bold text-slate-400 uppercase tracking-wider border-b pb-2">Maklumat Pelapor</h3>
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div>
-                                    <label class="block text-sm font-medium mb-1 text-slate-700">Nama Guru *</label>
-                                    <input type="text" id="f-teacherName" value="${savedTeacherName}" required class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none transition" placeholder="Cth: Cikgu Ahmad" oninput="localStorage.setItem('olahraga_teacherName', this.value)"/>
-                                </div>
-                                <div>
-                                    <label class="block text-sm font-medium mb-1 text-slate-700">Rumah Sukan / Jawatan</label>
-                                    <input type="text" id="f-teacherRole" value="${savedTeacherRole}" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none transition" placeholder="Cth: Hakim Penamat" oninput="localStorage.setItem('olahraga_teacherRole', this.value)"/>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Bahagian Atlet -->
-                        <div class="space-y-4">
-                            <h3 class="text-sm font-bold text-slate-400 uppercase tracking-wider border-b pb-2 mt-4">Maklumat Atlet & Acara</h3>
-                            
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 border-b pb-4">
                             <div>
-                                <label class="block text-sm font-medium mb-1 text-slate-700">Nama Penuh Atlet *</label>
-                                <input type="text" id="f-athleteName" required class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none transition uppercase" placeholder="Nama murid" />
+                                <label class="block text-sm font-medium mb-1 text-slate-700">Nama Hakim / Pelapor *</label>
+                                <input type="text" id="f-teacherName" value="${savedTeacherName}" required class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none transition uppercase" oninput="localStorage.setItem('olahraga_teacherName', this.value)"/>
                             </div>
+                        </div>
 
+                        <div class="flex flex-col sm:flex-row gap-6 mb-6 border-b pb-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                            <label class="flex items-center gap-2 font-bold cursor-pointer text-slate-800">
+                                <input type="radio" name="rekod_type" value="acara" checked onchange="toggleRekodType()" class="w-5 h-5 text-emerald-600 focus:ring-emerald-500"> 
+                                Keputusan Acara (Balapan/Padang)
+                            </label>
+                            <label class="flex items-center gap-2 font-bold cursor-pointer text-slate-800">
+                                <input type="radio" name="rekod_type" value="sukantara" onchange="toggleRekodType()" class="w-5 h-5 text-emerald-600 focus:ring-emerald-500"> 
+                                Tambah Markah Sukantara
+                            </label>
+                        </div>
+
+                        <div id="form-acara" class="space-y-6">
                             <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
                                 <div>
                                     <label class="block text-sm font-medium mb-1 text-slate-700">Rumah Sukan</label>
-                                    <select id="f-athleteHouse" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none transition">
+                                    <select id="f-athleteHouse" onchange="updateFormDatalist()" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none transition">
                                         <option value="Syahbandar (Merah)">Syahbandar (Merah)</option>
                                         <option value="Laksamana (Biru)">Laksamana (Biru)</option>
                                         <option value="Bendahara (Kuning)">Bendahara (Kuning)</option>
@@ -438,103 +1170,109 @@
                                     </select>
                                 </div>
                                 <div>
-                                    <label class="block text-sm font-medium mb-1 text-slate-700">Jantina</label>
-                                    <select id="f-gender" onchange="updateCategory()" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none transition">
-                                        <option value="Lelaki">Lelaki</option>
-                                        <option value="Perempuan">Perempuan</option>
+                                    <label class="block text-sm font-medium mb-1 text-slate-700">Kategori</label>
+                                    <select id="f-category" onchange="updateFormDatalist()" class="w-full border border-emerald-300 rounded-lg p-2.5 bg-emerald-50 font-bold focus:ring-2 focus:ring-emerald-500 outline-none text-emerald-800 transition">
+                                        <option value="L12">L12 (Thn 6)</option>
+                                        <option value="P12">P12 (Thn 6)</option>
+                                        <option value="L11">L11 (Thn 4/5)</option>
+                                        <option value="P11">P11 (Thn 4/5)</option>
+                                        <option value="L9">L9 (Thn 3)</option>
+                                        <option value="P9">P9 (Thn 3)</option>
+                                        <option value="L8">L8 (Thn 1/2)</option>
+                                        <option value="P8">P8 (Thn 1/2)</option>
+                                        <option value="Terbuka">Terbuka</option>
                                     </select>
                                 </div>
-                                <div>
-                                    <label class="block text-sm font-medium mb-1 text-slate-700">Umur (Tahun)</label>
-                                    <select id="f-age" onchange="updateCategory()" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none transition">
-                                        ${ageOptionsHTML}
-                                    </select>
-                                </div>
-                                <div>
-                                    <label class="block text-sm font-medium mb-1 text-slate-700">Kategori Bertanding</label>
-                                    <select id="f-category" class="w-full border border-emerald-300 rounded-lg p-2.5 bg-emerald-50 font-bold focus:ring-2 focus:ring-emerald-500 outline-none text-emerald-800 transition">
-                                        <option value="L12">L12</option>
-                                        <option value="P12">P12</option>
-                                        <option value="L11">L11</option>
-                                        <option value="P11">P11</option>
-                                        <option value="L9">L9</option>
-                                        <option value="P9">P9</option>
-                                        <option value="L8">L8</option>
-                                        <option value="P8">P8</option>
-                                        <option value="Terbuka">Terbuka (Sukaneka/Relay)</option>
+                                <div class="col-span-2">
+                                    <label class="block text-sm font-medium mb-1 text-slate-700">Acara *</label>
+                                    <select id="f-eventName-select" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none uppercase transition">
+                                        ${eventOptionsHTML}
                                     </select>
                                 </div>
                             </div>
 
+                            <datalist id="f-athletes-datalist"></datalist>
+
+                            <div>
+                                <label class="block text-sm font-medium mb-1 text-slate-700">Nama Pemenang (Atlet/Pasukan) *</label>
+                                <input type="text" id="f-athleteName" list="f-athletes-datalist" autocomplete="off" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none transition uppercase" placeholder="Taip atau pilih nama..." />
+                                <p class="text-[10px] text-slate-400 mt-1">*Jika acara berkumpulan, boleh taip nama pasukan seperti "KUARTET MERAH L12"</p>
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-medium mb-2 text-slate-700">Pingat / Kedudukan</label>
+                                <input type="hidden" id="f-medal" value="Johan">
+                                <div class="flex gap-2" id="medal-buttons"></div>
+                            </div>
+                        </div>
+
+                        <div id="form-sukantara" class="hidden space-y-6">
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
-                                    <label class="block text-sm font-medium mb-1 text-slate-700">Nama Acara *</label>
-                                    <div id="event-select-container">
-                                        <select id="f-eventName-select" required onchange="handleEventChange(this)" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none uppercase transition">
-                                            ${eventOptionsHTML}
-                                        </select>
-                                    </div>
-                                    <div id="event-input-container" class="hidden flex gap-2">
-                                        <input type="text" id="f-eventName-input" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none uppercase transition" placeholder="Nyatakan nama acara..." />
-                                        <button type="button" onclick="cancelCustomEvent()" class="px-3 bg-slate-200 text-slate-700 hover:bg-slate-300 rounded-lg text-sm font-medium transition">Batal</button>
-                                    </div>
-                                    <input type="hidden" id="f-eventName-final" value="">
+                                    <label class="block text-sm font-medium mb-1 text-slate-700">Rumah Sukan</label>
+                                    <select id="s-athleteHouse" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none transition">
+                                        <option value="Syahbandar (Merah)">Syahbandar (Merah)</option>
+                                        <option value="Laksamana (Biru)">Laksamana (Biru)</option>
+                                        <option value="Bendahara (Kuning)">Bendahara (Kuning)</option>
+                                        <option value="Temenggung (Hijau)">Temenggung (Hijau)</option>
+                                    </select>
                                 </div>
                                 <div>
-                                    <label class="block text-sm font-medium mb-1 text-slate-700">Pencapaian Kedudukan</label>
-                                    <input type="hidden" id="f-medal" value="Johan">
-                                    <div class="flex gap-2" id="medal-buttons">
-                                        <!-- Generates via JS -->
-                                    </div>
+                                    <label class="block text-sm font-medium mb-1 text-slate-700">Jumlah Markah Sukantara *</label>
+                                    <input type="number" id="s-markah" class="w-full border border-slate-300 rounded-lg p-2.5 bg-slate-50 focus:ring-2 focus:ring-emerald-500 outline-none transition" placeholder="Contoh: 150" />
                                 </div>
                             </div>
                         </div>
 
-                        <div class="pt-4 border-t border-slate-100 mt-6">
+                        <div class="pt-4 border-t border-slate-100">
                             <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3.5 rounded-xl shadow-md transition-colors flex items-center justify-center gap-2">
-                                <i data-lucide="check-circle-2" class="w-5 h-5"></i> Simpan Ke Dalam Cloud
+                                <i data-lucide="check-circle-2" class="w-5 h-5"></i> Simpan Rekod
                             </button>
                         </div>
                     </form>
                 </div>
             `;
-            
             document.getElementById('main-content').innerHTML = content;
             renderMedalButtons('Johan');
+            updateFormDatalist();
 
-            // Form Submit Handler
             document.getElementById('record-form').addEventListener('submit', async (e) => {
                 e.preventDefault();
                 
-                // Determine event name based on custom or select
-                const isCustom = !document.getElementById('event-input-container').classList.contains('hidden');
-                const evName = isCustom ? document.getElementById('f-eventName-input').value : document.getElementById('f-eventName-select').value;
-                document.getElementById('f-eventName-final').value = evName;
+                const type = document.querySelector('input[name="rekod_type"]:checked').value;
+                let newRecord = {};
 
-                const tName = document.getElementById('f-teacherName').value.trim();
-                const aName = document.getElementById('f-athleteName').value.trim();
-                const finalEvent = document.getElementById('f-eventName-final').value.trim();
-
-                if (!tName || !aName || !finalEvent) {
-                     const errEl = document.getElementById('form-error');
-                     document.getElementById('form-error-text').textContent = "Sila lengkapkan semua maklumat yang wajib (*).";
-                     errEl.classList.remove('hidden');
-                     return;
+                if (type === 'sukantara') {
+                    const markah = document.getElementById('s-markah').value;
+                    if(!markah) { showNotification("Sila masukkan markah sukantara.", "error"); return; }
+                    newRecord = {
+                        type: 'sukantara',
+                        teacherName: document.getElementById('f-teacherName').value.trim(),
+                        athleteHouse: document.getElementById('s-athleteHouse').value,
+                        eventName: 'Sukantara',
+                        mataSukantara: parseInt(markah),
+                        athleteName: '-',
+                        category: '-',
+                        medal: '-'
+                    };
+                } else {
+                    const evName = document.getElementById('f-eventName-select').value;
+                    const aName = document.getElementById('f-athleteName').value.trim();
+                    if(!evName || !aName) { showNotification("Sila lengkapkan maklumat acara & nama atlet.", "error"); return; }
+                    
+                    newRecord = {
+                        type: 'acara',
+                        teacherName: document.getElementById('f-teacherName').value.trim(),
+                        athleteName: aName,
+                        athleteHouse: document.getElementById('f-athleteHouse').value,
+                        category: document.getElementById('f-category').value,
+                        eventName: evName,
+                        medal: document.getElementById('f-medal').value,
+                        gender: document.getElementById('f-category').value.startsWith('P') ? 'Perempuan' : 'Lelaki',
+                        age: document.getElementById('f-category').value.replace(/\D/g,'') || 12 
+                    };
                 }
 
-                const newRecord = {
-                    teacherName: tName,
-                    teacherRole: document.getElementById('f-teacherRole').value.trim(),
-                    athleteName: aName,
-                    athleteHouse: document.getElementById('f-athleteHouse').value,
-                    gender: document.getElementById('f-gender').value,
-                    age: document.getElementById('f-age').value,
-                    category: document.getElementById('f-category').value,
-                    eventName: finalEvent,
-                    medal: document.getElementById('f-medal').value
-                };
-
-                // Add to DB
                 if(window.appContext) {
                     const btn = e.target.querySelector('button[type="submit"]');
                     const origText = btn.innerHTML;
@@ -543,46 +1281,12 @@
                     
                     const success = await window.appContext.addRecordData(newRecord);
                     if(success) changeView('home');
-                    else {
-                        btn.innerHTML = origText;
-                        btn.disabled = false;
-                    }
+                    else { btn.innerHTML = origText; btn.disabled = false; }
                 }
             });
         }
 
-        // Helpers for Form
-        function handleEventChange(selectEl) {
-            if (selectEl.value === 'Lain-lain') {
-                document.getElementById('event-select-container').classList.add('hidden');
-                document.getElementById('event-input-container').classList.remove('hidden');
-                // Remove required from select, add to input
-                selectEl.removeAttribute('required');
-                document.getElementById('f-eventName-input').setAttribute('required', 'true');
-            }
-        }
-        function cancelCustomEvent() {
-            document.getElementById('event-input-container').classList.add('hidden');
-            document.getElementById('event-select-container').classList.remove('hidden');
-            document.getElementById('f-eventName-select').value = "";
-            
-            document.getElementById('f-eventName-select').setAttribute('required', 'true');
-            document.getElementById('f-eventName-input').removeAttribute('required');
-        }
-        function updateCategory() {
-            const gender = document.getElementById('f-gender').value;
-            const age = parseInt(document.getElementById('f-age').value);
-            const prefix = gender === 'Lelaki' ? 'L' : 'P';
-            let autoCategory = `${prefix}12`;
-            
-            if (age === 12) autoCategory = `${prefix}12`;
-            else if (age === 11 || age === 10) autoCategory = `${prefix}11`;
-            else if (age === 9) autoCategory = `${prefix}9`;
-            else if (age <= 8) autoCategory = `${prefix}8`;
-
-            document.getElementById('f-category').value = autoCategory;
-        }
-        function renderMedalButtons(selectedMedal) {
+        window.renderMedalButtons = function(selectedMedal) {
             const container = document.getElementById('medal-buttons');
             document.getElementById('f-medal').value = selectedMedal;
             const medals = ['Johan', 'Naib Johan', 'Ketiga', 'Keempat'];
@@ -591,322 +1295,16 @@
             medals.forEach(m => {
                 const isActive = selectedMedal === m;
                 let classes = 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50';
-                
                 if(isActive) {
-                    if(m === 'Johan') classes = 'bg-yellow-400 text-yellow-900 border-yellow-500 shadow-md';
-                    else if (m === 'Naib Johan') classes = 'bg-slate-300 text-slate-800 border-slate-400 shadow-md';
-                    else if (m === 'Ketiga') classes = 'bg-orange-400 text-orange-950 border-orange-500 shadow-md';
-                    else classes = 'bg-emerald-100 text-emerald-800 border-emerald-300 shadow-md';
+                    if(m === 'Johan') classes = 'bg-yellow-400 text-yellow-900 border-yellow-500 shadow-md transform scale-105';
+                    else if (m === 'Naib Johan') classes = 'bg-slate-300 text-slate-800 border-slate-400 shadow-md transform scale-105';
+                    else if (m === 'Ketiga') classes = 'bg-orange-400 text-orange-950 border-orange-500 shadow-md transform scale-105';
+                    else classes = 'bg-emerald-100 text-emerald-800 border-emerald-300 shadow-md transform scale-105';
                 }
 
-                html += `
-                    <button type="button" onclick="renderMedalButtons('${m}')" class="flex-1 rounded-lg font-bold text-[11px] sm:text-xs py-2.5 transition-all border ${classes}">
-                        ${m === 'Naib Johan' ? 'N.Johan' : m}
-                    </button>
-                `;
+                html += `<button type="button" onclick="renderMedalButtons('${m}')" class="flex-1 rounded-xl font-bold text-xs py-3 transition-all border ${classes}">${m}</button>`;
             });
             if(container) container.innerHTML = html;
-        }
-
-        function renderRanking() {
-            const records = window.appContext ? window.appContext.getRecords() : [];
-            
-            if (records.length === 0) {
-                document.getElementById('main-content').innerHTML = `
-                    <div class="text-center py-20 bg-white rounded-2xl shadow-sm border border-dashed border-slate-300 fade-in">
-                        <div class="flex justify-center mb-4"><i data-lucide="medal" class="w-16 h-16 text-slate-300"></i></div>
-                        <h3 class="text-lg font-bold text-slate-600">Belum ada data direkodkan</h3>
-                        <p class="text-slate-500">Sila minta guru mengisi data pencapaian atlet terlebih dahulu.</p>
-                    </div>
-                `;
-                return;
-            }
-
-            const stats = {};
-            records.forEach(record => {
-                const normName = record.athleteName.trim().toUpperCase();
-                const key = `${normName}-${record.gender}-${record.age}`;
-                
-                if (!stats[key]) {
-                    stats[key] = {
-                        name: normName, gender: record.gender, age: parseInt(record.age),
-                        house: record.athleteHouse, emas: 0, perak: 0, gangsa: 0, keempat: 0, events: []
-                    };
-                }
-                
-                if (record.medal === 'Emas' || record.medal === 'Johan') stats[key].emas += 1;
-                if (record.medal === 'Perak' || record.medal === 'Naib Johan') stats[key].perak += 1;
-                if (record.medal === 'Gangsa' || record.medal === 'Ketiga') stats[key].gangsa += 1;
-                if (record.medal === 'Keempat') stats[key].keempat += 1;
-                
-                stats[key].events.push(`${record.eventName} (${record.medal})`);
-            });
-
-            const sortedStats = Object.values(stats).sort((a, b) => {
-                if (b.emas !== a.emas) return b.emas - a.emas;
-                if (b.perak !== a.perak) return b.perak - a.perak;
-                if (b.gangsa !== a.gangsa) return b.gangsa - a.gangsa;
-                if (b.keempat !== a.keempat) return b.keempat - a.keempat;
-                return 0;
-            });
-
-            const olahragawanList = sortedStats.filter(a => a.gender === 'Lelaki' && (a.age === 12 || a.age === 11));
-            const topOlahragawanName = olahragawanList.length > 0 ? olahragawanList[0].name : null;
-            const olahragawatiList = sortedStats.filter(a => a.gender === 'Perempuan' && (a.age === 12 || a.age === 11));
-            const topOlahragawatiName = olahragawatiList.length > 0 ? olahragawatiList[0].name : null;
-            
-            const harapanLelakiList = sortedStats.filter(a => a.gender === 'Lelaki' && [9, 10, 11].includes(a.age) && a.name !== topOlahragawanName);
-            const harapanPerempuanList = sortedStats.filter(a => a.gender === 'Perempuan' && [9, 10, 11].includes(a.age) && a.name !== topOlahragawatiName);
-
-            function generateCard(title, iconName, list, type, color) {
-                const bgColors = {
-                    blue: 'bg-gradient-to-b from-blue-50 to-white border-blue-200',
-                    pink: 'bg-gradient-to-b from-pink-50 to-white border-pink-200',
-                    orange: 'bg-gradient-to-b from-orange-50 to-white border-orange-200',
-                    purple: 'bg-gradient-to-b from-purple-50 to-white border-purple-200',
-                };
-                const headerColors = {
-                    blue: 'text-blue-800', pink: 'text-pink-800', orange: 'text-orange-800', purple: 'text-purple-800',
-                };
-                const iconColors = {
-                    blue: 'text-blue-500', pink: 'text-pink-500', orange: 'text-orange-500', purple: 'text-purple-500',
-                }
-
-                let listHTML = '';
-                if(list.length === 0) {
-                    listHTML = `<div class="text-center py-8 text-slate-400 text-sm font-medium border-2 border-dashed border-slate-200 rounded-xl">Tiada calon setakat ini.</div>`;
-                } else {
-                    list.slice(0,5).forEach((athlete, idx) => {
-                        listHTML += `
-                            <div class="bg-white p-3.5 rounded-xl shadow-sm border border-slate-100 flex items-center justify-between relative overflow-hidden transition-all hover:border-slate-300">
-                                ${idx === 0 ? '<div class="absolute left-0 top-0 bottom-0 w-1.5 bg-yellow-400"></div>' : ''}
-                                <div class="flex items-center gap-3">
-                                    <div class="w-6 text-center font-black text-lg ${idx === 0 ? 'text-yellow-500' : 'text-slate-300'}">${idx + 1}</div>
-                                    <div>
-                                        <p class="font-bold text-sm text-slate-800 uppercase">${athlete.name} <span class="font-medium text-xs text-slate-400 normal-case">({athlete.age}thn)</span></p>
-                                        <p class="text-xs text-slate-500 mt-0.5"><span class="font-semibold text-slate-600">${athlete.house}</span> • ${athlete.events.length} Acara</p>
-                                    </div>
-                                </div>
-                                <div class="flex gap-1.5 flex-wrap">
-                                    ${athlete.emas > 0 ? `<span class="bg-yellow-100 border border-yellow-200 text-yellow-800 text-[10px] font-bold px-1.5 py-1 rounded-md min-w-[28px] text-center">${athlete.emas} J</span>` : ''}
-                                    ${athlete.perak > 0 ? `<span class="bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold px-1.5 py-1 rounded-md min-w-[28px] text-center">${athlete.perak} N</span>` : ''}
-                                    ${athlete.gangsa > 0 ? `<span class="bg-orange-100 border border-orange-200 text-orange-800 text-[10px] font-bold px-1.5 py-1 rounded-md min-w-[28px] text-center">${athlete.gangsa} K3</span>` : ''}
-                                    ${athlete.keempat > 0 ? `<span class="bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold px-1.5 py-1 rounded-md min-w-[28px] text-center">${athlete.keempat} K4</span>` : ''}
-                                </div>
-                            </div>
-                        `;
-                    });
-                }
-
-                return `
-                    <div class="rounded-2xl border p-5 shadow-sm ${bgColors[color]}">
-                        <div class="flex items-center gap-3 mb-5">
-                            <div class="bg-white p-2.5 rounded-xl shadow-sm border border-white/50"><i data-lucide="${iconName}" class="w-6 h-6 ${iconColors[color]}"></i></div>
-                            <div>
-                                <h3 class="font-bold text-lg leading-none ${headerColors[color]}">${title}</h3>
-                                <p class="text-xs font-medium text-slate-500 mt-1">${type === 'Utama' ? 'Kelayakan: 11 & 12 Tahun' : 'Kelayakan: 9, 10 & 11 Tahun'}</p>
-                            </div>
-                        </div>
-                        <div class="space-y-3">${listHTML}</div>
-                    </div>
-                `;
-            }
-
-            document.getElementById('main-content').innerHTML = `
-                <div class="space-y-8 fade-in">
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        ${generateCard("Calon Olahragawan", "award", olahragawanList, "Utama", "blue")}
-                        ${generateCard("Calon Olahragawati", "award", olahragawatiList, "Utama", "pink")}
-                    </div>
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        ${generateCard("Olahragawan Harapan", "star", harapanLelakiList, "Harapan", "orange")}
-                        ${generateCard("Olahragawati Harapan", "star", harapanPerempuanList, "Harapan", "purple")}
-                    </div>
-                </div>
-            `;
-        }
-
-        function renderFinalResults() {
-            const records = window.appContext ? window.appContext.getRecords() : [];
-            
-            // House points
-            const points = { 
-                Bendahara: {mata:0, color:'from-yellow-400 to-yellow-500', text:'text-yellow-900', subtitle:'Kuning'},
-                Syahbandar: {mata:0, color:'from-red-500 to-red-600', text:'text-white', subtitle:'Merah'}, 
-                Laksamana: {mata:0, color:'from-blue-500 to-blue-600', text:'text-white', subtitle:'Biru'}, 
-                Temenggung: {mata:0, color:'from-emerald-500 to-emerald-600', text:'text-white', subtitle:'Hijau'} 
-            };
-            
-            // Athletes Stats
-            const stats = {};
-
-            records.forEach(r => {
-                // House Calculation
-                let hStr = r.athleteHouse || '';
-                let h = '';
-                if (hStr.includes('Merah') || hStr === 'Syahbandar') h = 'Syahbandar';
-                else if (hStr.includes('Biru') || hStr === 'Laksamana') h = 'Laksamana';
-                else if (hStr.includes('Kuning') || hStr === 'Bendahara') h = 'Bendahara';
-                else if (hStr.includes('Hijau') || hStr === 'Temenggung') h = 'Temenggung';
-
-                if (points[h]) {
-                    if (r.medal === 'Emas' || r.medal === 'Johan') points[h].mata += 5;
-                    else if (r.medal === 'Perak' || r.medal === 'Naib Johan') points[h].mata += 3;
-                    else if (r.medal === 'Gangsa' || r.medal === 'Ketiga') points[h].mata += 2;
-                    else if (r.medal === 'Keempat') points[h].mata += 1;
-                }
-
-                // Athlete Calculation
-                const normName = r.athleteName.trim().toUpperCase();
-                const key = `${normName}-${r.gender}-${r.age}`;
-                
-                if (!stats[key]) {
-                    stats[key] = { name: normName, gender: r.gender, age: parseInt(r.age), house: hStr, emas: 0, perak: 0, gangsa: 0, keempat: 0, events: [] };
-                }
-                
-                if (r.medal === 'Emas' || r.medal === 'Johan') stats[key].emas += 1;
-                else if (r.medal === 'Perak' || r.medal === 'Naib Johan') stats[key].perak += 1;
-                else if (r.medal === 'Gangsa' || r.medal === 'Ketiga') stats[key].gangsa += 1;
-                else if (r.medal === 'Keempat') stats[key].keempat += 1;
-                
-                stats[key].events.push(r.eventName);
-            });
-
-            // Find Top House
-            const houseRanking = Object.entries(points).map(([name, data]) => ({name, ...data})).sort((a,b) => b.mata - a.mata);
-            const topHouse = houseRanking[0];
-
-            // Sort Athletes
-            const sortedStats = Object.values(stats).sort((a, b) => {
-                if (b.emas !== a.emas) return b.emas - a.emas;
-                if (b.perak !== a.perak) return b.perak - a.perak;
-                if (b.gangsa !== a.gangsa) return b.gangsa - a.gangsa;
-                if (b.keempat !== a.keempat) return b.keempat - a.keempat;
-                return 0;
-            });
-
-            const topOlahragawan = sortedStats.filter(a => a.gender === 'Lelaki' && (a.age === 12 || a.age === 11))[0] || null;
-            const topOlahragawati = sortedStats.filter(a => a.gender === 'Perempuan' && (a.age === 12 || a.age === 11))[0] || null;
-            const topHarapanL = sortedStats.filter(a => a.gender === 'Lelaki' && [9, 10, 11].includes(a.age) && (!topOlahragawan || a.name !== topOlahragawan.name))[0] || null;
-            const topHarapanP = sortedStats.filter(a => a.gender === 'Perempuan' && [9, 10, 11].includes(a.age) && (!topOlahragawati || a.name !== topOlahragawati.name))[0] || null;
-
-            const renderWinnerCard = (title, athlete, icon, color) => {
-                if(!athlete) return `<div class="bg-white p-6 rounded-2xl shadow border border-slate-100 flex flex-col items-center justify-center text-center min-h-[160px]"><p class="text-slate-400 font-medium">Tiada Calon</p></div>`;
-                return `
-                    <div class="bg-white p-6 rounded-2xl shadow-lg border-t-4 ${color} relative overflow-hidden group">
-                        <div class="absolute -right-4 -top-4 opacity-[0.03] group-hover:scale-110 transition-transform"><i data-lucide="${icon}" class="w-32 h-32"></i></div>
-                        <div class="flex items-center gap-2 text-slate-500 mb-2 font-semibold text-sm uppercase tracking-wide">
-                            <i data-lucide="${icon}" class="w-4 h-4"></i> ${title}
-                        </div>
-                        <h3 class="font-black text-xl text-slate-800 leading-tight mb-1 z-10 relative">${athlete.name}</h3>
-                        <p class="text-sm font-bold text-slate-600 z-10 relative mb-3">${athlete.house} <span class="font-medium text-slate-400">(${athlete.age} Tahun)</span></p>
-                        <div class="flex gap-1.5 flex-wrap z-10 relative">
-                            ${athlete.emas > 0 ? `<span class="bg-yellow-100 text-yellow-800 text-[10px] font-bold px-2 py-1 rounded-md shadow-sm border border-yellow-200">${athlete.emas} Emas</span>` : ''}
-                            ${athlete.perak > 0 ? `<span class="bg-slate-100 text-slate-700 text-[10px] font-bold px-2 py-1 rounded-md shadow-sm border border-slate-200">${athlete.perak} Perak</span>` : ''}
-                            ${athlete.gangsa > 0 ? `<span class="bg-orange-100 text-orange-800 text-[10px] font-bold px-2 py-1 rounded-md shadow-sm border border-orange-200">${athlete.gangsa} Gangsa</span>` : ''}
-                        </div>
-                    </div>
-                `;
-            };
-
-            document.getElementById('main-content').innerHTML = `
-                <div class="space-y-8 fade-in pb-10">
-                    <div class="text-center space-y-3 bg-gradient-to-r from-emerald-600 to-teal-700 p-8 rounded-3xl shadow-xl text-white relative overflow-hidden">
-                        <i data-lucide="party-popper" class="w-16 h-16 mx-auto text-yellow-300 animate-bounce relative z-10"></i>
-                        <h2 class="text-3xl md:text-4xl font-black relative z-10 tracking-tight">TAHNIAH UNTUK SEMUA PEMENANG!</h2>
-                        <p class="text-emerald-100 font-medium relative z-10 text-lg">Kejohanan Olahraga Tahunan SK (Felda) Laka Selatan Ke-34</p>
-                    </div>
-
-                    <div class="bg-gradient-to-br ${topHouse.color} p-8 rounded-3xl shadow-2xl relative overflow-hidden flex flex-col items-center text-center transform transition hover:scale-[1.02]">
-                        <div class="absolute inset-0 bg-black opacity-10"></div>
-                        <i data-lucide="trophy" class="w-24 h-24 ${topHouse.text} mb-4 relative z-10 drop-shadow-md"></i>
-                        <h4 class="text-lg font-bold ${topHouse.text} opacity-90 relative z-10 uppercase tracking-widest mb-1">Johan Keseluruhan</h4>
-                        <h2 class="text-5xl font-black ${topHouse.text} relative z-10 mb-2 uppercase drop-shadow-sm">${topHouse.name}</h2>
-                        <div class="text-xl font-bold bg-white/20 text-white px-4 py-1.5 rounded-full backdrop-blur-sm relative z-10 inline-block shadow-inner">${topHouse.mata} Mata Keseluruhan</div>
-                    </div>
-
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        ${renderWinnerCard("Olahragawan", topOlahragawan, "medal", "border-blue-500")}
-                        ${renderWinnerCard("Olahragawati", topOlahragawati, "medal", "border-pink-500")}
-                        ${renderWinnerCard("Olahragawan Harapan", topHarapanL, "star", "border-orange-500")}
-                        ${renderWinnerCard("Olahragawati Harapan", topHarapanP, "star", "border-purple-500")}
-                    </div>
-                    
-                    <div class="text-center pt-4">
-                        <button onclick="changeView('home')" class="inline-flex items-center gap-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-6 py-3 rounded-full transition">
-                            <i data-lucide="arrow-left" class="w-5 h-5"></i> Kembali ke Laman Utama
-                        </button>
-                    </div>
-                </div>
-            `;
-            lucide.createIcons();
-        }
-
-        function renderRecords() {
-            const records = window.appContext ? window.appContext.getRecords() : [];
-            window.currentSearchTerm = window.currentSearchTerm || "";
-
-            const filteredRecords = records.filter(r => 
-                r.athleteName.toLowerCase().includes(window.currentSearchTerm.toLowerCase()) ||
-                r.eventName.toLowerCase().includes(window.currentSearchTerm.toLowerCase())
-            ).sort((a, b) => b.timestamp - a.timestamp);
-
-            let listHTML = '';
-            if (records.length === 0) {
-                 listHTML = `<div class="text-center mt-10 p-8 text-slate-500 font-medium">Tiada rekod buat masa ini.</div>`;
-            } else if (filteredRecords.length === 0) {
-                listHTML = `<div class="p-8 text-center text-slate-500 text-sm">Tiada rekod sepadan dengan carian "${window.currentSearchTerm}".</div>`;
-            } else {
-                filteredRecords.forEach(record => {
-                    let medalClass = 'bg-emerald-100 text-emerald-800';
-                    if(['Emas', 'Johan'].includes(record.medal)) medalClass = 'bg-yellow-100 text-yellow-800';
-                    else if (['Perak', 'Naib Johan'].includes(record.medal)) medalClass = 'bg-slate-200 text-slate-800';
-                    else if (['Gangsa', 'Ketiga'].includes(record.medal)) medalClass = 'bg-orange-100 text-orange-800';
-
-                    listHTML += `
-                        <div class="p-4 flex flex-col md:flex-row md:items-center justify-between hover:bg-slate-50 transition gap-2">
-                            <div>
-                                <p class="font-bold text-sm text-slate-800 uppercase">${record.athleteName}</p>
-                                <p class="text-xs text-slate-600 mt-1">
-                                    ${record.eventName.toUpperCase()} • <span class="font-bold px-1.5 py-0.5 rounded ${medalClass}">${record.medal}</span> • Kategori: <span class="font-bold">${record.category}</span>
-                                </p>
-                            </div>
-                            <div class="text-left md:text-right">
-                                <p class="text-xs font-medium text-slate-500">Oleh: ${record.teacherName}</p>
-                                <p class="text-[10px] text-slate-400">${new Date(record.timestamp).toLocaleString('ms-MY')}</p>
-                            </div>
-                        </div>
-                    `;
-                });
-            }
-
-            document.getElementById('main-content').innerHTML = `
-                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden fade-in">
-                    <div class="bg-slate-50 px-6 py-4 border-b border-slate-200 flex flex-col md:flex-row md:justify-between md:items-center gap-4 sticky top-0">
-                        <div class="flex items-center gap-3">
-                            <h2 class="font-bold text-lg text-slate-800">Semua Data</h2>
-                            <span class="text-xs font-bold bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full">${records.length} Item</span>
-                        </div>
-                        <div class="relative w-full md:w-72">
-                            <i data-lucide="search" class="w-4 h-4 absolute left-3 top-2.5 text-slate-400"></i>
-                            <input type="text" id="record-search" value="${window.currentSearchTerm}" oninput="window.currentSearchTerm = this.value; renderRecords();" class="w-full border border-slate-300 rounded-full pl-9 pr-4 py-2 text-sm bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition" placeholder="Cari nama atau acara..." />
-                        </div>
-                    </div>
-                    <div class="divide-y divide-slate-100 max-h-[60vh] overflow-y-auto">
-                        ${listHTML}
-                    </div>
-                </div>
-            `;
-            
-            setTimeout(() => {
-                const searchInput = document.getElementById('record-search');
-                if (searchInput) {
-                    searchInput.focus();
-                    const val = searchInput.value;
-                    searchInput.value = '';
-                    searchInput.value = val;
-                }
-            }, 50);
         }
 
         function renderAdminLogin() {
@@ -917,9 +1315,6 @@
                         <button onclick="changeView('home')" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
                     </div>
                     <div class="p-6">
-                        <div id="admin-error" class="hidden mb-4 bg-red-50 text-red-600 p-3 rounded-lg text-sm font-medium border border-red-200 flex items-center gap-2">
-                            <i data-lucide="alert-circle" class="w-4 h-4"></i> Katalaluan salah. Sila cuba lagi.
-                        </div>
                         <div class="space-y-4">
                             <div>
                                 <label class="block text-sm font-medium mb-1 text-slate-700">Katalaluan Admin</label>
@@ -933,131 +1328,286 @@
                 </div>
             `;
         }
-
+        
         window.verifyAdmin = function() {
             const pass = document.getElementById('admin-pass').value;
-            // Katalaluan asas sistem
             if (pass === 'admin123' || pass === 'sukan34') { 
                 if(window.appContext) window.appContext.setAdmin(true);
                 changeView('admin_dashboard');
                 showNotification('Berjaya log masuk sebagai admin.', 'success');
             } else {
-                document.getElementById('admin-error').classList.remove('hidden');
+                showNotification("Katalaluan Salah", 'error');
             }
         }
 
         function renderAdminDashboard() {
-            if (window.appContext && !window.appContext.getIsAdmin()) {
-                changeView('admin_login');
-                return;
-            }
-
+            if (window.appContext && !window.appContext.getIsAdmin()) { changeView('admin_login'); return; }
             const records = window.appContext ? window.appContext.getRecords() : [];
 
             let listHTML = '';
-            if (records.length === 0) {
-                 listHTML = `<tr><td colspan="6" class="text-center p-8 text-slate-500 font-medium">Tiada data direkodkan.</td></tr>`;
-            } else {
-                [...records].sort((a,b) => b.timestamp - a.timestamp).forEach((r, index) => {
-                    listHTML += `
-                        <tr class="hover:bg-slate-50 border-b border-slate-100 last:border-0 transition-colors">
-                            <td class="p-3 text-sm text-center">${index + 1}</td>
-                            <td class="p-3 text-sm font-medium uppercase">${r.athleteName} <br><span class="text-xs text-slate-400 normal-case">${r.athleteHouse}</span></td>
-                            <td class="p-3 text-sm">${r.eventName} <br><span class="text-xs text-slate-400 font-bold">${r.category}</span></td>
-                            <td class="p-3 text-sm font-bold text-slate-700">${r.medal}</td>
-                            <td class="p-3 text-sm">${r.teacherName}</td>
-                            <td class="p-3 text-sm text-center">
-                                <button onclick="deleteRecord('${r.id}')" class="text-red-500 hover:bg-red-50 p-2 rounded-lg transition shadow-sm border border-transparent hover:border-red-200" title="Padam Rekod">
-                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
-                                </button>
-                            </td>
-                        </tr>
-                    `;
-                });
-            }
+            [...records].sort((a,b) => b.timestamp - a.timestamp).forEach((r, index) => {
+                listHTML += `
+                    <tr class="hover:bg-slate-50 border-b border-slate-100 last:border-0 transition-colors">
+                        <td class="p-3 text-sm font-medium uppercase">${r.athleteName} <br><span class="text-xs text-slate-400 normal-case">${r.athleteHouse}</span></td>
+                        <td class="p-3 text-sm">${r.eventName} <br><span class="text-xs text-slate-400 font-bold">${r.category}</span></td>
+                        <td class="p-3 text-sm font-bold text-slate-700">${r.medal}</td>
+                        <td class="p-3 text-sm text-center">
+                            <button onclick="deleteRecord('${r.id}')" class="text-red-500 hover:bg-red-50 p-2 rounded-lg transition" title="Padam Rekod">
+                                <i data-lucide="trash-2" class="w-4 h-4"></i>
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            });
 
             document.getElementById('main-content').innerHTML = `
                 <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden fade-in pb-4">
                     <div class="bg-slate-800 px-6 py-4 flex items-center justify-between">
-                        <div>
-                            <h2 class="font-bold text-lg text-white">Panel Pengurusan Admin</h2>
-                            <p class="text-xs text-slate-400">Urus data dan rekod kejohanan</p>
-                        </div>
+                        <h2 class="font-bold text-lg text-white">Panel Admin</h2>
                         <button onclick="changeView('home')" class="text-slate-400 hover:text-white bg-slate-700 p-2 rounded-lg transition"><i data-lucide="x" class="w-5 h-5"></i></button>
                     </div>
-
                     <div class="p-4 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
-                        <span class="text-sm font-medium text-slate-600 flex items-center gap-2"><i data-lucide="database" class="w-4 h-4"></i> Jumlah: ${records.length} rekod</span>
-                        <button onclick="deleteAllRecords()" class="text-xs bg-red-100 text-red-700 font-bold px-3 py-2 rounded-lg hover:bg-red-200 transition flex items-center gap-1 shadow-sm border border-red-200">
-                            <i data-lucide="alert-triangle" class="w-3 h-3"></i> Padam Semua Data
+                        <span class="text-sm font-medium text-slate-600 flex items-center gap-2"><i data-lucide="database" class="w-4 h-4"></i> Data Rekod Pingat (${records.length})</span>
+                        <button onclick="window.appContext.deleteAllRecordsData()" class="text-xs bg-red-100 text-red-700 font-bold px-3 py-2 rounded-lg hover:bg-red-200 transition">
+                            Padam Semua Rekod
                         </button>
                     </div>
-                    
                     <div class="overflow-x-auto">
-                        <table class="w-full text-left border-collapse min-w-[700px]">
+                        <table class="w-full text-left border-collapse min-w-[600px]">
                             <thead>
                                 <tr class="bg-slate-100 text-slate-600 text-xs uppercase tracking-wider">
-                                    <th class="p-4 font-semibold text-center w-12">#</th>
-                                    <th class="p-4 font-semibold">Atlet & Rumah</th>
-                                    <th class="p-4 font-semibold">Acara & Kategori</th>
-                                    <th class="p-4 font-semibold">Kedudukan</th>
-                                    <th class="p-4 font-semibold">Pelapor</th>
+                                    <th class="p-4 font-semibold">Atlet / Rumah</th>
+                                    <th class="p-4 font-semibold">Acara</th>
+                                    <th class="p-4 font-semibold">Pingat</th>
                                     <th class="p-4 font-semibold text-center">Tindakan</th>
                                 </tr>
                             </thead>
-                            <tbody>
-                                ${listHTML}
-                            </tbody>
+                            <tbody>${listHTML}</tbody>
                         </table>
                     </div>
                 </div>
             `;
-            lucide.createIcons();
         }
 
         window.deleteRecord = async function(id) {
-            showCustomConfirm("Adakah anda pasti mahu memadam data rekod ini secara kekal?", async () => {
-                if(window.appContext) await window.appContext.deleteRecordData(id);
-            });
+            if(confirm("Padam rekod ini?")) await window.appContext.deleteRecordData(id);
         }
-        
-        window.deleteAllRecords = async function() {
-            showCustomConfirm("AMARAN: Adakah anda pasti mahu MEMADAM SEMUA DATA rekod sukan? Tindakan ini tidak boleh diundurkan!", async () => {
-                showCustomConfirm("Pengesahan akhir: Adakah anda benar-benar pasti untuk meneruskan padam semua data sekarang?", async () => {
-                    if(window.appContext) await window.appContext.deleteAllRecordsData();
-                });
+
+        // KEMBALIKAN FUNGSI PENUH RANKING TERKINI (Olahragawan / Olahragawati) - 4 Kategori
+        function renderRanking() {
+            const records = window.appContext ? window.appContext.getRecords() : [];
+            const athletes = {};
+
+            records.forEach(r => {
+                // Ignore sukantara and team events for individual ranking
+                if(r.type === 'sukantara' || r.eventName.includes('4x') || r.eventName.includes('Sukaneka') || r.eventName.includes('Tarik Tali') || r.eventName.includes('Terompah Gergasi')) return;
+                
+                const isTahap1 = r.category.includes('8') || r.category.includes('9');
+                const levelGroup = isTahap1 ? 'harapan' : 'normal';
+
+                const key = `${r.athleteName}_${r.gender}_${levelGroup}`;
+                if (!athletes[key]) {
+                    athletes[key] = { name: r.athleteName, house: r.athleteHouse, gender: r.gender, levelGroup: levelGroup, emas: 0, perak: 0, gangsa: 0, total: 0 };
+                }
+                if (r.medal === 'Johan' || r.medal === 'Emas') { athletes[key].emas++; athletes[key].total += 5; }
+                if (r.medal === 'Naib Johan' || r.medal === 'Perak') { athletes[key].perak++; athletes[key].total += 3; }
+                if (r.medal === 'Ketiga' || r.medal === 'Gangsa') { athletes[key].gangsa++; athletes[key].total += 2; }
             });
-        }
-        
-        window.showCustomConfirm = function(message, onConfirm) {
-            const overlay = document.createElement('div');
-            overlay.className = 'fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4 fade-in';
-            
-            const box = document.createElement('div');
-            box.className = 'bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 max-w-sm w-full text-center transform transition-all scale-100';
-            
-            box.innerHTML = `
-                <div class="w-14 h-14 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4 text-red-600 shadow-inner border border-red-200">
-                    <i data-lucide="alert-triangle" class="w-7 h-7"></i>
-                </div>
-                <h3 class="text-lg font-bold text-slate-800 mb-2">Pengesahan Tindakan</h3>
-                <p class="text-sm text-slate-600 mb-6 font-medium">${message}</p>
-                <div class="flex gap-3 justify-center">
-                    <button id="btn-cancel" class="flex-1 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold rounded-xl transition">Batal</button>
-                    <button id="btn-confirm" class="flex-1 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-xl transition shadow-md shadow-red-200">Ya, Pasti</button>
+
+            // Susun berdasarkan Emas, kemudian Perak, kemudian Gangsa
+            const sortedAthletes = Object.values(athletes).sort((a, b) => {
+                if (b.emas !== a.emas) return b.emas - a.emas;
+                if (b.perak !== a.perak) return b.perak - a.perak;
+                return b.gangsa - a.gangsa;
+            });
+
+            const topL_Normal = sortedAthletes.filter(a => a.gender === 'Lelaki' && a.levelGroup === 'normal').slice(0, 5);
+            const topP_Normal = sortedAthletes.filter(a => a.gender === 'Perempuan' && a.levelGroup === 'normal').slice(0, 5);
+            const topL_Harapan = sortedAthletes.filter(a => a.gender === 'Lelaki' && a.levelGroup === 'harapan').slice(0, 5);
+            const topP_Harapan = sortedAthletes.filter(a => a.gender === 'Perempuan' && a.levelGroup === 'harapan').slice(0, 5);
+
+            const generateTable = (data, title, icon, color) => {
+                let rows = data.map((a, i) => `
+                    <tr class="border-b border-slate-100 last:border-0 hover:bg-slate-50">
+                        <td class="p-3 text-center font-bold text-slate-500">${i+1}</td>
+                        <td class="p-3">
+                            <div class="font-bold text-sm uppercase text-slate-800">${a.name}</div>
+                            <div class="text-xs text-slate-500">${a.house}</div>
+                        </td>
+                        <td class="p-3 text-center font-bold text-yellow-600">${a.emas}</td>
+                        <td class="p-3 text-center font-bold text-slate-400">${a.perak}</td>
+                        <td class="p-3 text-center font-bold text-orange-500">${a.gangsa}</td>
+                    </tr>
+                `).join('');
+                
+                if(data.length === 0) rows = `<tr><td colspan="5" class="p-6 text-center text-slate-400 text-sm">Tiada data direkodkan.</td></tr>`;
+
+                return `
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden mb-6">
+                        <div class="bg-${color}-50 p-4 border-b border-${color}-100 flex items-center gap-2">
+                            <i data-lucide="${icon}" class="w-5 h-5 text-${color}-600"></i>
+                            <h3 class="font-bold text-${color}-900">${title}</h3>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse min-w-[400px]">
+                                <thead>
+                                    <tr class="bg-slate-50 text-slate-500 text-xs uppercase">
+                                        <th class="p-3 text-center w-10">#</th>
+                                        <th class="p-3">Nama Atlet</th>
+                                        <th class="p-3 text-center w-12" title="Emas/Johan">E</th>
+                                        <th class="p-3 text-center w-12" title="Perak/Naib Johan">P</th>
+                                        <th class="p-3 text-center w-12" title="Gangsa/Ketiga">G</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${rows}</tbody>
+                            </table>
+                        </div>
+                    </div>
+                `;
+            };
+
+            document.getElementById('main-content').innerHTML = `
+                <div class="space-y-4 fade-in pb-10">
+                    <div class="flex items-center justify-between bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                        <h2 class="font-bold text-lg text-slate-800 flex items-center gap-2"><i data-lucide="list-ordered" class="w-5 h-5 text-blue-600"></i> Ranking Individu</h2>
+                        <button onclick="changeView('home')" class="text-slate-500 hover:text-slate-800 bg-slate-100 px-3 py-1.5 rounded-lg text-sm font-medium transition flex items-center gap-1"><i data-lucide="arrow-left" class="w-4 h-4"></i> Utama</button>
+                    </div>
+                    
+                    <div class="bg-blue-50 text-blue-800 p-3 rounded-lg text-xs font-medium mb-4 flex gap-2">
+                        <i data-lucide="info" class="w-4 h-4 shrink-0"></i> Ranking diasingkan untuk kategori Harapan. Acara berkumpulan tidak dikira.
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div>${generateTable(topL_Normal, 'Calon Olahragawan', 'user', 'blue')}</div>
+                        <div>${generateTable(topP_Normal, 'Calon Olahragawati', 'user', 'pink')}</div>
+                        <div>${generateTable(topL_Harapan, 'Olahragawan Harapan', 'star', 'indigo')}</div>
+                        <div>${generateTable(topP_Harapan, 'Olahragawati Harapan', 'star', 'fuchsia')}</div>
+                    </div>
                 </div>
             `;
-            
-            overlay.appendChild(box);
-            document.body.appendChild(overlay);
-            lucide.createIcons();
-            
-            document.getElementById('btn-cancel').onclick = () => overlay.remove();
-            document.getElementById('btn-confirm').onclick = () => {
-                overlay.remove();
-                if(onConfirm) onConfirm();
-            };
         }
+
+        // KEMBALIKAN FUNGSI PENUH SENARAI REKOD TERKINI (Awam)
+        function renderRecords() {
+            const records = window.appContext ? window.appContext.getRecords() : [];
+            let listHTML = '';
+            
+            if(records.length === 0) {
+                 listHTML = '<p class="text-center text-slate-500 py-10 bg-white rounded-xl border border-slate-200">Belum ada rekod dimasukkan.</p>';
+            } else {
+                 [...records].sort((a,b) => b.timestamp - a.timestamp).forEach(r => {
+                     let badgeClass = 'bg-slate-100 text-slate-600';
+                     if(r.medal === 'Johan' || r.medal === 'Emas') badgeClass = 'bg-yellow-100 text-yellow-800 border-yellow-300';
+                     if(r.medal === 'Naib Johan' || r.medal === 'Perak') badgeClass = 'bg-slate-200 text-slate-800 border-slate-400';
+                     if(r.medal === 'Ketiga' || r.medal === 'Gangsa') badgeClass = 'bg-orange-100 text-orange-800 border-orange-300';
+                     
+                     listHTML += `
+                         <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center gap-4 hover:shadow-md transition">
+                             <div class="w-14 h-14 rounded-full flex shrink-0 items-center justify-center font-bold text-[10px] border ${badgeClass} text-center leading-tight">
+                                 ${r.type === 'sukantara' ? 'SUKAN TARA' : r.medal.toUpperCase()}
+                             </div>
+                             <div class="flex-1 min-w-0">
+                                 <h4 class="font-bold text-slate-800 text-sm uppercase truncate">${r.type === 'sukantara' ? '+'+r.mataSukantara+' Markah Tambahan' : r.athleteName}</h4>
+                                 <p class="text-xs text-slate-500">${r.athleteHouse}</p>
+                                 <p class="text-xs font-semibold text-emerald-600 mt-0.5">${r.eventName} ${r.type === 'sukantara' ? '' : `(${r.category})`}</p>
+                             </div>
+                         </div>
+                     `;
+                 });
+            }
+            document.getElementById('main-content').innerHTML = `
+                <div class="space-y-4 fade-in pb-10">
+                    <div class="flex items-center justify-between bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                        <h2 class="font-bold text-lg text-slate-800 flex items-center gap-2"><i data-lucide="list" class="w-5 h-5 text-emerald-600"></i> Rekod Acara Terkini</h2>
+                        <button onclick="changeView('home')" class="text-slate-500 hover:text-slate-800 bg-slate-100 px-3 py-1.5 rounded-lg text-sm font-medium transition flex items-center gap-1"><i data-lucide="arrow-left" class="w-4 h-4"></i> Utama</button>
+                    </div>
+                    <div class="space-y-3">${listHTML}</div>
+                </div>
+            `;
+        }
+
+        // KEMBALIKAN FUNGSI PENUH KEPUTUSAN KESELURUHAN PINGAT RUMAH
+        function renderFinalResults() {
+            const records = window.appContext ? window.appContext.getRecords() : [];
+            const points = { 
+                Bendahara: {emas:0, perak:0, gangsa:0, keempat:0, sukantara:0, mata:0, color:'bg-yellow-400', txtColor:'text-yellow-700', border:'border-yellow-500'},
+                Syahbandar: {emas:0, perak:0, gangsa:0, keempat:0, sukantara:0, mata:0, color:'bg-red-500', txtColor:'text-red-700', border:'border-red-600'}, 
+                Laksamana: {emas:0, perak:0, gangsa:0, keempat:0, sukantara:0, mata:0, color:'bg-blue-500', txtColor:'text-blue-700', border:'border-blue-600'}, 
+                Temenggung: {emas:0, perak:0, gangsa:0, keempat:0, sukantara:0, mata:0, color:'bg-emerald-500', txtColor:'text-emerald-700', border:'border-emerald-600'} 
+            };
+            
+            records.forEach(r => {
+                let hStr = r.athleteHouse || '';
+                let h = '';
+                if (hStr.includes('Merah') || hStr === 'Syahbandar') h = 'Syahbandar';
+                else if (hStr.includes('Biru') || hStr === 'Laksamana') h = 'Laksamana';
+                else if (hStr.includes('Kuning') || hStr === 'Bendahara') h = 'Bendahara';
+                else if (hStr.includes('Hijau') || hStr === 'Temenggung') h = 'Temenggung';
+
+                if (points[h]) {
+                    if (r.type === 'sukantara') {
+                        let marks = parseInt(r.mataSukantara) || 0;
+                        points[h].sukantara += marks;
+                        points[h].mata += marks;
+                    } else {
+                        if (r.medal === 'Emas' || r.medal === 'Johan') { points[h].emas++; points[h].mata += 5; }
+                        if (r.medal === 'Perak' || r.medal === 'Naib Johan') { points[h].perak++; points[h].mata += 3; }
+                        if (r.medal === 'Gangsa' || r.medal === 'Ketiga') { points[h].gangsa++; points[h].mata += 2; }
+                        if (r.medal === 'Keempat') { points[h].keempat++; points[h].mata += 1; }
+                    }
+                }
+            });
+            
+            const sorted = Object.entries(points).map(([name, data]) => ({name, ...data})).sort((a,b) => b.mata - a.mata);
+            
+            let detailRows = '';
+            sorted.forEach((h, i) => {
+                detailRows += `
+                    <tr class="border-b border-slate-200 last:border-0 ${i===0?'bg-yellow-50/50':''}">
+                        <td class="p-4 flex items-center gap-3">
+                            <div class="w-8 h-8 rounded-full ${h.color} flex items-center justify-center text-white font-bold shadow-sm">${i+1}</div>
+                            <span class="font-bold text-slate-800 uppercase">${h.name}</span>
+                        </td>
+                        <td class="p-4 text-center font-bold text-slate-600">${h.emas}</td>
+                        <td class="p-4 text-center font-bold text-slate-600">${h.perak}</td>
+                        <td class="p-4 text-center font-bold text-slate-600">${h.gangsa}</td>
+                        <td class="p-4 text-center font-bold text-blue-600 bg-blue-50/30">+${h.sukantara}</td>
+                        <td class="p-4 text-center font-black text-lg text-slate-800 bg-slate-50">${h.mata}</td>
+                    </tr>
+                `;
+            });
+
+            document.getElementById('main-content').innerHTML = `
+                <div class="space-y-6 fade-in pb-10">
+                    <div class="flex items-center justify-between bg-slate-900 p-6 rounded-2xl shadow-lg">
+                        <h2 class="font-bold text-xl text-white flex items-center gap-2"><i data-lucide="award" class="w-6 h-6 text-yellow-400"></i> Keputusan Keseluruhan</h2>
+                        <button onclick="changeView('home')" class="text-slate-300 hover:text-white bg-slate-800 px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-1"><i data-lucide="arrow-left" class="w-4 h-4"></i> Utama</button>
+                    </div>
+
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                        <div class="bg-slate-50 p-4 border-b border-slate-200 flex justify-between items-center">
+                            <h3 class="font-bold text-slate-800">Kedudukan Kutipan Pingat & Mata</h3>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse min-w-[500px]">
+                                <thead>
+                                    <tr class="bg-slate-100 text-slate-500 text-xs uppercase">
+                                        <th class="p-4">Rumah Sukan</th>
+                                        <th class="p-4 text-center">Emas</th>
+                                        <th class="p-4 text-center">Perak</th>
+                                        <th class="p-4 text-center">Gangsa</th>
+                                        <th class="p-4 text-center bg-blue-50/50">Sukantara</th>
+                                        <th class="p-4 text-center">Jumlah Mata</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${detailRows}</tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
     </script>
 </body>
 </html>
