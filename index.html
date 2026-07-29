@@ -3,1233 +3,871 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sistem Olahraga SK Laka Selatan</title>
+    <title>Modul Sukantara - SK Laka Selatan</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
-    
-    <!-- Firebase SDKs -->
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-        import { getFirestore, collection, onSnapshot, addDoc, deleteDoc, doc, writeBatch, getDocs, query, where, setDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-
-        // Global variables for Firebase and App State
-        window.db = null;
-        window.auth = null;
-        window.appId = typeof __app_id !== 'undefined' ? __app_id : 'sk-laka-selatan-sports-app';
-        let records = [], registrations = [], schedule = [], user = null;
-        let isDbReady = false, isAdminLoggedIn = false;
-        
-        let unsubRecords = null, unsubRegs = null, unsubSchedule = null;
-
-        const firebaseConfig = {
-          apiKey: "AIzaSyDm-cKKoMm18QTPL3FAYX90Yh19YrJ2woA",
-          authDomain: "sistem-olahraga-skfls.firebaseapp.com",
-          projectId: "sistem-olahraga-skfls",
-          storageBucket: "sistem-olahraga-skfls.firebasestorage.app",
-          messagingSenderId: "774155723703",
-          appId: "1:774155723703:web:c82fcaac11db3d326dbe32",
-          measurementId: "G-BSXTJGXQC9"
-        };
-        
-        try {
-            const app = initializeApp(firebaseConfig);
-            window.auth = getAuth(app);
-            window.db = getFirestore(app);
-            
-            const initAuth = async () => {
-                try {
-                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                        try { await signInWithCustomToken(window.auth, __initial_auth_token); } 
-                        catch (err) { await signInAnonymously(window.auth); }
-                    } else { await signInAnonymously(window.auth); }
-                } catch (error) { showNotification("Ralat pengesahan sistem.", 'error'); }
-            };
-            initAuth();
-
-            onAuthStateChanged(window.auth, (currentUser) => {
-                user = currentUser;
-                if (user) startDataListeners();
-                else {
-                    if (unsubRecords) unsubRecords();
-                    if (unsubRegs) unsubRegs();
-                    if (unsubSchedule) unsubSchedule();
-                }
-            });
-        } catch (e) { console.error("Firebase init error:", e); }
-
-        function startDataListeners() {
-            const path = (col) => collection(window.db, 'artifacts', window.appId, 'public', 'data', col);
-            
-            unsubRecords = onSnapshot(path('sports_records'), (snap) => {
-                records = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-                isDbReady = true;
-                triggerReRender();
-            });
-
-            unsubRegs = onSnapshot(path('event_registrations'), (snap) => {
-                registrations = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-                triggerReRender();
-            });
-
-            unsubSchedule = onSnapshot(path('event_schedule'), (snap) => {
-                schedule = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-                if(schedule.length === 0 && user) initDefaultSchedule();
-                triggerReRender();
-            });
-        }
-
-        window.appContext = {
-            getRecords: () => records,
-            getRegistrations: () => registrations,
-            getSchedule: () => schedule,
-            getUser: () => user,
-            getIsAdmin: () => isAdminLoggedIn,
-            setAdmin: (status) => { isAdminLoggedIn = status; triggerReRender(); },
-            
-            addRecordData: async (newRecord) => {
-                if (!user || !window.db) return false;
-                try {
-                    await addDoc(collection(window.db, 'artifacts', window.appId, 'public', 'data', 'sports_records'), { ...newRecord, timestamp: Date.now(), createdBy: user.uid });
-                    showNotification("Data berjaya direkodkan!", 'success');
-                    return true;
-                } catch (e) { return false; }
-            },
-            
-            addRegistrationData: async (regData) => {
-                if (!user || !window.db) return false;
-                try {
-                    const regsRef = collection(window.db, 'artifacts', window.appId, 'public', 'data', 'event_registrations');
-                    const q = query(regsRef, where("house", "==", regData.house), where("eventName", "==", regData.eventName), where("category", "==", regData.category));
-                    const batch = writeBatch(window.db);
-                    (await getDocs(q)).docs.forEach(d => batch.delete(d.ref));
-                    batch.set(doc(regsRef), { ...regData, timestamp: Date.now(), createdBy: user.uid });
-                    await batch.commit();
-                    showNotification("Pendaftaran berjaya disimpan!", 'success');
-                    return true;
-                } catch (e) { return false; }
-            },
-
-            updateScheduleStatus: async (id, status) => {
-                 try { await setDoc(doc(window.db, 'artifacts', window.appId, 'public', 'data', 'event_schedule', id), { status }, { merge: true }); } 
-                 catch (e) { showNotification("Gagal kemaskini.", 'error'); }
-            },
-
-            deleteRecordData: async (id) => {
-                try { await deleteDoc(doc(window.db, 'artifacts', window.appId, 'public', 'data', 'sports_records', id)); showNotification("Rekod dipadam.", 'success'); } 
-                catch (e) { showNotification("Gagal memadam.", 'error'); }
-            },
-            
-            deleteAllRecordsData: async () => {
-                try {
-                    const snap = await getDocs(collection(window.db, 'artifacts', window.appId, 'public', 'data', 'sports_records'));
-                    const batch = writeBatch(window.db);
-                    snap.docs.forEach(d => batch.delete(d.ref));
-                    await batch.commit();
-                    showNotification("Semua dipadamkan.", 'success');
-                } catch (e) { showNotification("Gagal memadam.", 'error'); }
-            },
-
-            deleteRegistrationData: async (id) => {
-                try { await deleteDoc(doc(window.db, 'artifacts', window.appId, 'public', 'data', 'event_registrations', id)); showNotification("Pendaftaran dipadam.", 'success'); }
-                catch (e) { showNotification("Gagal memadam.", 'error'); }
-            },
-
-            deleteAllRegistrationsData: async () => {
-                try {
-                    const snap = await getDocs(collection(window.db, 'artifacts', window.appId, 'public', 'data', 'event_registrations'));
-                    const batch = writeBatch(window.db);
-                    snap.docs.forEach(d => batch.delete(d.ref));
-                    await batch.commit();
-                    showNotification("Semua pendaftaran dipadamkan.", 'success');
-                } catch (e) { showNotification("Gagal memadam.", 'error'); }
-            },
-            
-            resetScheduleData: async () => {
-                try {
-                    const snap = await getDocs(collection(window.db, 'artifacts', window.appId, 'public', 'data', 'event_schedule'));
-                    const batch = writeBatch(window.db);
-                    snap.docs.forEach(d => batch.delete(d.ref));
-                    await batch.commit();
-                    showNotification("Jadual di-reset kepada susunan baru.", 'success');
-                } catch (e) { showNotification("Gagal reset jadual.", 'error'); }
-            }
-        };
-
-        async function initDefaultSchedule() {
-            const defaultItems = [
-                { eventName: "50M Akhir (L Pra)", status: "pending", order: 1 },
-                { eventName: "50M Akhir (P Pra)", status: "pending", order: 2 },
-                { eventName: "60M Akhir (L8)", status: "pending", order: 3 },
-                { eventName: "60M Akhir (P8)", status: "pending", order: 4 },
-                { eventName: "80M Akhir (L9)", status: "pending", order: 5 },
-                { eventName: "80M Akhir (P9)", status: "pending", order: 6 },
-                { eventName: "100M Akhir (L11)", status: "pending", order: 7 },
-                { eventName: "100M Akhir (P11)", status: "pending", order: 8 },
-                { eventName: "100M Akhir (L12)", status: "pending", order: 9 },
-                { eventName: "100M Akhir (P12)", status: "pending", order: 10 },
-                { eventName: "200M Akhir (L11)", status: "pending", order: 11 },
-                { eventName: "200M Akhir (P11)", status: "pending", order: 12 },
-                { eventName: "200M Akhir (L12)", status: "pending", order: 13 },
-                { eventName: "200M Akhir (P12)", status: "pending", order: 14 },
-                { eventName: "4x100M Akhir (Terbuka L)", status: "pending", order: 15 },
-                { eventName: "4x100M Akhir (Terbuka P)", status: "pending", order: 16 },
-                { eventName: "Lompat Jauh (L9)", status: "pending", order: 17 },
-                { eventName: "Lompat Jauh (P9)", status: "pending", order: 18 },
-                { eventName: "Lompat Jauh (L11)", status: "pending", order: 19 },
-                { eventName: "Lompat Jauh (P11)", status: "pending", order: 20 },
-                { eventName: "Lompat Jauh (L12)", status: "pending", order: 21 },
-                { eventName: "Lompat Jauh (P12)", status: "pending", order: 22 },
-                { eventName: "Lompat Tinggi (L11)", status: "pending", order: 23 },
-                { eventName: "Lompat Tinggi (P11)", status: "pending", order: 24 },
-                { eventName: "Lompat Tinggi (L12)", status: "pending", order: 25 },
-                { eventName: "Lompat Tinggi (P12)", status: "pending", order: 26 },
-                { eventName: "Lontar Peluru (L11)", status: "pending", order: 27 },
-                { eventName: "Lontar Peluru (P11)", status: "pending", order: 28 },
-                { eventName: "Lontar Peluru (L12)", status: "pending", order: 29 },
-                { eventName: "Lontar Peluru (P12)", status: "pending", order: 30 },
-                { eventName: "REHAT", status: "pending", order: 31 },
-                { eventName: "Sukaneka Tahap 1", status: "pending", order: 32 },
-                { eventName: "Sukaneka: Terompah Gergasi (P)", status: "pending", order: 33 },
-                { eventName: "Sukaneka: Tarik Tali (L)", status: "pending", order: 34 },
-                { eventName: "Penyampaian Hadiah & Penutup", status: "pending", order: 35 }
-            ];
-            const batch = writeBatch(window.db);
-            const ref = collection(window.db, 'artifacts', window.appId, 'public', 'data', 'event_schedule');
-            defaultItems.forEach(item => batch.set(doc(ref), item));
-            await batch.commit();
-        }
-
-        const rawStudentData = `
-KU NUR AIRA KAISARA BINTI KU SOFIAN - 1 BESTARI (P)
-MUAZARA SHAFIYAH BINTI MUHSANI - 1 BESTARI (P)
-MUHAMAD AQEEF ARRIAN BIN ABDUL AZIM - 1 BESTARI (L)
-MUHAMMAD ANAQI AMSYAR BIN RANO KARNO - 1 BESTARI (L)
-NUR DAHLIA FARHANI BINTI ABDULLAH - 1 BESTARI (P)
-NUR QASEH FATHIAH BINTI AMIRUL RIDZWAN - 1 BESTARI (P)
-MEGAT MUHAMMAD ADZHIIM BIN MEGAT MUHAMMAD SYUKRI - 1 BIJAK (L)
-MOHAMMAD RAMADHAN BIN MOHAMMAD NIZAMUDDIN - 1 BIJAK (L)
-MUHAMMAD ARIQ ARYAN BIN ROSAZNISHAM - 1 BIJAK (L)
-NOR IZZARA FATIHAH BINTI ABDUL RAHMAN - 1 BIJAK (P)
-NUR AKILA FARISSYA BINTI MUHAMMAD AMSYAR - 1 BIJAK (P)
-MUHAMMAD AIDIY NAZHEEF BIN MOHD SAIFUL RIZAL - 2 BESTARI (L)
-MUHAMMAD AISY WAFIY BIN MOHD ZARIF - 2 BESTARI (L)
-NUR RAYSHA SUMAYYAH BINTI ROHIZAN - 2 BESTARI (P)
-MUHAMMAD ADIB ZIQRI BIN AHMAD ZULKHOIRY - 2 BIJAK (L)
-MUHAMMAD AFEEF HARRIS BIN MOHD AMIN - 2 BIJAK (L)
-MUHAMMAD IMAN QHALIFF BIN ABDUL MUIZ - 2 BIJAK (L)
-MUHAMMAD SYAMIM AQEEF BIN RISYAM - 2 BIJAK (L)
-MUHAMMAD SYAWAL BIN MOHD BALKIS - 2 BIJAK (L)
-MUHAMMAD TAUFIQ BIN MOHD RIZAN - 2 BIJAK (L)
-MUHAMMAD ZIQRI BIN MUHAMMAD ZAIDI - 2 BIJAK (L)
-NUR ARISSA SOFEAA BINTI MOHD FAIZAL - 2 BIJAK (P)
-NUR AUNI QAISARA BINTI MUHAMMAD ASRI - 2 BIJAK (P)
-NUR HANIS QALESYA BINTI RASHIDY - 2 BIJAK (P)
-PUTERI ANNISA FAIHA BINTI ABDUL RAHMAN - 2 BIJAK (P)
-PUTRI NUR ADRIANA BINTI MUHAMMAD ZHIROD - 2 BIJAK (P)
-SERI HANI BINTI SHAIFUL SHUAIDI - 2 BIJAK (P)
-AIRIS INARA AISY - 3 BESTARI (P)
-AURORA MALAIKA BINTI MUHAMAD FAIZAL - 3 BESTARI (P)
-DANISH RAYYAN BIN MUHAMMAD IZWAN - 3 BESTARI (L)
-NUR AAIRA SAFIYYA BINTI MOHAMAD REDZUAN - 3 BESTARI (P)
-AHMAD ISKANDAR BIN MOHD SHAHIDAN - 3 BIJAK (L)
-MUHAMMAD ARYAN DARWISY BIN MARKHAIRIL AZMAN - 3 BIJAK (L)
-MUHAMMAD DAYYAN AYDEN BIN MUHAMMAD SHAFIZI - 3 BIJAK (L)
-MUHAMMAD IMAN FARHAN BIN NURUL HISAM - 3 BIJAK (L)
-NUR ARISHA SAFIYA BINTI MOHD HAMIZI - 3 BIJAK (P)
-NUR JANNAH BINTI SARIMAN - 3 BIJAK (P)
-RAISHA ADAWIYAH BINTI UMMAR SHAHAFF - 3 BIJAK (P)
-AISYAH NADHIRA BINTI FAKHRORAZI - 4 BESTARI (P)
-MUHAMMAD HARRAZ AMSYAR ABDUL MANAF - 4 BESTARI (L)
-NUR FATEHAH BINTI MOHD ALIF - 4 BESTARI (P)
-MUHAMMAD ASSAF KHALIFAH BIN ROSYAZI - 4 BIJAK (L)
-MUHAMMAD FATTAH ALI BIN MUHAMAD FUAD - 4 BIJAK (L)
-MUHAMMAD IMAN NAUFAL BIN MOHD NAZRI - 4 BIJAK (L)
-MUHAMMAD SYAMIL RIDWAN BIN RAMLI - 4 BIJAK (L)
-MUHAMMAD THAQIF SYAFI BIN MD NASIR - 4 BIJAK (L)
-NUR FATHIA BINTI MOHD FIRDAUS - 4 BIJAK (P)
-NUR DAMIA QAISARA BINTI MUHAMMAD ASRI - 5 BESTARI (P)
-ANIS NUR FARISYA BINTI KHAIRUL NIZAM - 5 BIJAK (P)
-MUHAMAD AFIQ FIRDAUS BIN MOHD NORDIN - 5 BIJAK (L)
-MUHAMMAD AMEER HAZIQ BIN MUHD SYAHRIL - 5 BIJAK (L)
-MUHAMMAD ANIF ASYARAF BIN ABD KADIR - 5 BIJAK (L)
-MUHAMMAD DANIAL RIZQI BIN MUHAMMAD IZWAN - 5 BIJAK (L)
-MUHAMMAD FAYYADH NAUFAL BIN MOHD NAZRI - 5 BIJAK (L)
-NUR SYAFIRA BATRISYA BINTI MOHD IZWAN - 5 BIJAK (P)
-ADIB KHALIS BIN SAYUTI - 6 BESTARI (L)
-MUHAMMAD AFIQ QUSYAIRI BIN KHALIL - 6 BESTARI (L)
-MUHAMMAD AMMAR AZWAR BIN MOHD LATIF - 6 BESTARI (L)
-MUHAMMAD ARIQ AFFANDI BIN NOR'AMIRRUL - 6 BESTARI (L)
-MUHAMMAD RAYYAN ISKANDAR BIN MOHD SHAHRIL - 6 BESTARI (L)
-NIA DIANDRA SAFIEYA BINTI MD SAMSARIZAN - 6 BESTARI (P)
-NUR AMNI INSYIRAH BINTI MOHD ALIF - 6 BESTARI (P)
-AYDUHA HUWAIDA BINTI NUAR SHAIPUL - 6 BIJAK (P)
-LILY DELISHA AISY BINTI MOHD FAIZAL - 6 BIJAK (P)
-MOHAMAD IKRAM BIN MOHAMAD JASNI - 6 BIJAK (L)
-MUHAMMAD AFIQ BIN AIZRIAN - 6 BIJAK (L)
-MUHAMMAD RAYYAN BIN UMMAR SHAHAFF - 6 BIJAK (L)
-NUR ZAHRA SYAFIYA BINTI MOHD IZWAN - 6 BIJAK (P)
-SITI NUR ZAFEERAH BINTI MAHDZIR - 6 BIJAK (P)
-RUMAH SUKAN: SYAHBANDAR (MERAH)
-AHMAD ISKANDAR ANAQI BIN MUHAMAD FAIZAL - 1 BESTARI (L)
-DHIYA AYUNI BINTI DHIYAUDDIN AZRI EJIM - 1 BESTARI (P)
-MUAZ ZIKRI BIN ZAIWAWI - 1 BESTARI (L)
-MUHAMMAD WAZEIN AL FATEH BIN MOHD RIZAL - 1 BESTARI (L)
-NUR AYRA DAYANA BINTI MARKHAIRIL AZMAN - 1 BESTARI (P)
-NUR INAS SOLEHAH BINTI SUSA JALIL SOLIHIN - 1 BESTARI (P)
-ARYAN HAZIQ BIN MOHD AZRI - 1 BIJAK (L)
-KHAIRUL AMZAR BIN MOHD KHAIRUL AZHAR - 1 BIJAK (L)
-MUHAMMAD AQIL FIRASH BIN SHAMSHUL - 1 BIJAK (L)
-NAZMIA INSYIRAH BINTI MOHD NAZIR - 1 BIJAK (P)
-NUR AIREEN QAISARA BINTI MOHAMAD REDZUAN - 1 BIJAK (P)
-NUR NIA ZALESYA BINTI MUHAMAD HAFIDZUL - 1 BIJAK (P)
-MUHAMAD NOOR ZAIDAN BIN MOHD ZULHAIMI - 2 BESTARI (L)
-MUHAMMAD AALI IERFAN BIN ROSHIDI SHAARI - 2 BESTARI (L)
-MUHAMMAD AKID ARYAN BIN ROSAZNISHAM - 2 BESTARI (L)
-MUHAMMAD AQIL YUSUF BIN MOHAMAD ZAMANI - 2 BESTARI (L)
-NUR AISYAH DHANIYAH BINTI MUHAMMAD FUZIR - 2 BESTARI (P)
-NUR RAISHA INARA BINTI MOHAMAD FAISAL - 2 BESTARI (P)
-ANNIRA TASNIM BINTI NUAR SHAIPUL - 2 BIJAK (P)
-MUHAMAD ADRIAN MIKAEL BIN MOHD NASRUL - 2 BIJAK (L)
-MUHAMMAD AQIL DANISH BIN FAZIL - 2 BIJAK (L)
-MUHAMMAD AL-HAFEEZ BIN MOHD LUKMAN - 2 BIJAK (L)
-MUHAMMAD AMMAR ZAQUAN BIN MOHD RIZAN - 2 BIJAK (L)
-NUR AISYAH BINTI MOHD NORDIN - 2 BIJAK (P)
-MOHAMAD AZRIEL AKIF BIN MOHAMAD AZLI - 3 BESTARI (L)
-NAUFAL UBAIDILLAH BIN MOHAMAD AZRIN - 3 BESTARI (L)
-NUR AQEELA IRDINA BINTI MOHD FADZLI - 3 BESTARI (P)
-NUR HANI ANNISA BINTI GHAIROSAZMIZAM - 3 BESTARI (P)
-RANIA ZULAIKHA BINTI SHAHRUNNIZAM - 3 BESTARI (P)
-TALHAH UBAIDILLAH BIN MOHAMAD AZRIN - 3 BESTARI (L)
-ALANA ALYSHA BINTI MOHD FAIZAL - 3 BIJAK (P)
-MUHAMMAD AMMAR UWAIS BIN MOHD RUSLAN - 3 BIJAK (L)
-MUHAMMAD FARISH RAYQAL BIN MOHD FAUZI - 3 BIJAK (L)
-MUHAMMAD RAYYAN NAFIS BIN MOHD NAZRIN - 3 BIJAK (L)
-NUR A'INA YASIRAH BINTI YUSRI - 3 BIJAK (P)
-NUR FITRAH HANAA BINTI AZIMI - 3 BIJAK (P)
-ANNUR FALISYA KHAYLA BINTI AHMAD FIRDUS - 4 BESTARI (P)
-DHIYA RIZQI BIN DHIYAUDDIN AZRI EJIM - 4 BESTARI (L)
-FAIRUZ SOFEA BINTI FAIZRUL NIZAM - 4 BESTARI (P)
-MUHAMMAD ZIKIRRULLAH BIN ZAINORIZAM - 4 BESTARI (L)
-NAJYA SAFIYA BINTI MOHD AZRI - 4 BESTARI (P)
-NUR AIRIS ARISSA BINTI SHAMSHUL - 4 BESTARI (P)
-ALISHA IZZARA BINTI NORSHAMSIDAR - 4 BIJAK (P)
-AMMAR ASHRAF BIN NUAR SHAIPUL - 4 BIJAK (L)
-MUHAMMAD ADAM BIN AIZRIAN - 4 BIJAK (L)
-MUHAMMAD NUR FARIS HAKEM BIN MOHD FARID - 4 BIJAK (L)
-MUHAMMAD RAYYAN NAUFAL BIN MOHD NAZRIN - 4 BIJAK (L)
-AFFAN HADIF BIN HASRUL NIZAM - 5 BESTARI (L)
-ARISSA NUR SOFIA BINTI ABDULLAH SANI - 5 BESTARI (P)
-MUHAMAD ARIF NAUFAL BIN MOHD ZAMBERI - 5 BESTARI (L)
-MUHAMMAD NAFEES BIN NIK EFENDI - 5 BESTARI (L)
-NUR HIDAYATUSSAKINAH BINTI NASRUDDIN - 5 BESTARI (P)
-SITI NUR SAFAWATI BINTI MUHAMAD NAJIB - 5 BESTARI (P)
-WAFY MUQRI BIN AZMI - 5 BESTARI (L)
-MUHAMMAD AMMAR ELMAN BIN MUHAMMAD HAFIZ - 5 BIJAK (L)
-MUHAMMAD ARISH RIFQI BIN MOHD HERMAN - 5 BIJAK (L)
-MUHAMMAD HAMIZAN BIN YUSOF - 5 BIJAK (L)
-NUR ADRA AISHAH BINTI MUHAMMAD FADZIL - 5 BIJAK (P)
-NUR ALYA FARZANA BINTI ABDUL MALIK - 5 BIJAK (P)
-NUR ZARA NADIA BINTI RIDUWAN - 5 BIJAK (P)
-AHMAD AMMAR ZULFAN BIN AHMAD ZULKHOIRY - 6 BESTARI (L)
-MUHAMMAD AMMAR WAFIY BIN MOHD NAZIR - 6 BESTARI (L)
-MUHAMMAD SYAWAL MIFZAL BIN SHAHRULNIZAM - 6 BESTARI (L)
-NUR ANIS NAJWA BINTI MUHAMMAD RIZAL - 6 BESTARI (P)
-NURNAJLA SOFEA BINTI SUSA JALIL SOLIHIN - 6 BESTARI (P)
-MUHAMAD KHALISH RAYYAN BIN MUHAMAD KHUSAIRI - 6 BIJAK (L)
-MUHAMMAD AKIF NAUFAL BIN MUHAMAD RIZAL - 6 BIJAK (L)
-MUHAMMAD FARISH FAIZAL BIN ABDUL MUIZ - 6 BIJAK (L)
-MUHAMMAD HADEEF ZAFRI KHALISH BIN ABDULLAH SH. - 6 BIJAK (L)
-NUR AFRINA SYAZWANI BINTI MOHAMMAD MASRI - 6 BIJAK (P)
-SUCI HANA BINTI SHAIFUL SHUAIDI - 6 BIJAK (P)
-RUMAH SUKAN: LAKSAMANA (BIRU)
-MUHAMMAD AQIEFF FIRASH BIN MOHD FADLY - 1 BESTARI (L)
-MUHAMMAD SYAFIQ BIN MUHAMAD FUAD - 1 BESTARI (L)
-NUR DHIA AQEELA BINTI MUHD SYAHRIL - 1 BESTARI (P)
-NUR SYAZANA MADIHA BINTI SHAHRULNIZAM - 1 BESTARI (P)
-PUTERA MIKHAIL BIN ABDUL FATTAH - 1 BESTARI (L)
-MUHAMMAD AARIZ MUAZ BIN SHAIRUL IZIAD - 1 BIJAK (L)
-MUHAMMAD ARISH AFIF BIN MOHD HERMAN - 1 BIJAK (L)
-MUHAMMAD FATEH BIN AHMAD FAUHAT - 1 BIJAK (L)
-MUHAMMAD IZZ RAYYAN BIN KHAIRULAMIRIN - 1 BIJAK (L)
-NUR TIARA SOFEA BINTI OSMAN - 1 BIJAK (P)
-PUTERI AFRINA QAISARA BINTI ABDULLAH - 1 BIJAK (P)
-QASEH NUR ELLYANI BINTI ABDUL MUIZ - 1 BIJAK (P)
-FEZRUL SAIF BIN FAIZRUL NIZAM - 2 BESTARI (L)
-HARRAZ MIKAIL BIN BUDIMAN - 2 BESTARI (L)
-MOHAMMAD AREEZ AMSYAR BIN MOHD AKMAL - 2 BESTARI (L)
-MUHAMMAD KHAIROL ARYEAN BIN MOHD KHAIROL ANUAR - 2 BESTARI (L)
-MUHAMMAD NAFIS SHAHRAN BIN SHAHRIL ANUAR - 2 BESTARI (L)
-MUHAMMAD NUR IMAN ZAFRI BIN ZAINORIZAM - 2 BESTARI (L)
-MUHAMMAD RIFQI UKAIL BIN ROKIEPERO - 2 BESTARI (L)
-NUR ADRA SYAHANNA BINTI MUHAMMAD SYARAFI - 2 BESTARI (P)
-NUR AFYA SYAHANNA BINTI MUHAMMAD SYARAFI - 2 BESTARI (P)
-NUR ZARA ADRIANA BINTI ABDUL RAHMAN - 2 BESTARI (P)
-NURUL HANAN HUMAIRA BINTI MOHD LOKMAN - 2 BESTARI (P)
-MOHAMMAD DANIAL DAYYAN BIN ABDULLAH - 2 BIJAK (L)
-AYRA ARISSA BINTI AZWANDI - 3 BESTARI (P)
-LILY HANA BINTI ABDUL RAHMAN - 3 BESTARI (P)
-MIFZAL HAIKAL BIN MAD HUSSIN - 3 BESTARI (L)
-NUR ANISAH NABIHAH BINTI MUHAMAD RIZAL - 3 BESTARI (P)
-MUHAMMAD HARAZ MIQAIL BIN MOHD SHAHROL AMIR - 3 BIJAK (L)
-MUHAMMAD ZULFIQAR AIMAN BIN MUHAMMAD ZULHISYAM - 3 BIJAK (L)
-NUR ALYAA SOFEA BINTI RASSIDI - 3 BIJAK (P)
-NUR FITHRAH HUMAIRA BINTI MOHD SHAIFUL AFFENDI - 3 BIJAK (P)
-NUR JANNAH BINTI MOHD BALKIS - 3 BIJAK (P)
-NUR ZULAIKHA FARISHA BINTI MOHD FAIZAL - 3 BIJAK (P)
-MUHAMMAD ARYAN BIN ABDULLAH - 4 BESTARI (L)
-NUR ALIA AQILAH BINTI FAIZAL AZIZI - 4 BESTARI (P)
-UQAIL HANAFI BIN ABDUL FATTAH - 4 BESTARI (L)
-WAN CHEMPAKA ARAANIEA MEGAT MOHD ROHAIZAN - 4 BESTARI (P)
-FATHUL FAWWAZ BIN MOHD KHAIRULNIZAM - 4 BIJAK (L)
-FATIN INSYIRAH BINTI MOHD FUAT - 4 BIJAK (P)
-HARRAZ IMAN BIN MOHAMMAD HASRUL NIZAM - 4 BIJAK (L)
-HARRAZ NUFAEL BIN OTHMAN - 4 BIJAK (L)
-IMAN QALISH BIN MOHD TAMIMI NABIL FIKRI - 4 BIJAK (L)
-MUHAMMAD AMIN BIN MUHAMMAD - 4 BIJAK (L)
-PUTERI DAMIA RAMADHINA BINTI RODZI - 4 BIJAK (P)
-ADWA HUSNA BINTI MUHD ZAIRUL RIDZUAN - 5 BESTARI (P)
-MUHAMMAD AZIQ IRSHAD BIN ABDUL AZIZ - 5 BESTARI (L)
-NUR AINUL BATRISYA BINTI MOHD LUKMAN - 5 BESTARI (P)
-NUR ALYSSA IZZARA BINTI MOHD NIZAM - 5 BESTARI (P)
-NUR ZARIFF SYAUQINA BINTI MOHD ZAIFUL SHAHRIN - 5 BESTARI (P)
-SITI ZARA ARISSA BINTI MUHAMAD KHAIRIE - 5 BESTARI (P)
-MUHAMMAD AFIF FAWWAZ BIN MOHAMMAD FAUZI - 5 BIJAK (L)
-MUHAMMAD AMMAR RAYYAN BIN ABDULLAH - 5 BIJAK (L)
-MUHAMMAD KHAIRULLAH BIN KHAIRUL IZWAN - 5 BIJAK (L)
-MUHAMMAD RAYYAN MUAZ BIN MOHAMED SHAFIE - 5 BIJAK (L)
-NUR QAIREEN AMNI BINTI MOHAMAD AZRIN - 5 BIJAK (P)
-AMANDA FEEZARA BINTI MUHAMAD FAIZAL - 6 BESTARI (P)
-MIFZAL HAIDAR BIN MAD HUSSIN - 6 BESTARI (L)
-MUHAMMAD 'IZZ ZAYYAN BIN MOHD SHAFIE - 6 BESTARI (L)
-MUHAMMAD IMAN AQEEF BIN MOHD ROZLAN - 6 BESTARI (L)
-NUR AYRA NAFISSA BINTI ABDUL AZIM - 6 BESTARI (P)
-NUR DALILI QISTINA BINTI MOHD LAWI - 6 BESTARI (P)
-NURUL SYIFAA BINTI FENDY - 6 BESTARI (P)
-SHAHFIRAZ ISKANDAR BIN MOHD AMER - 6 BESTARI (L)
-MUHAMMAD ADAM KIFLI BIN ABDULLAH - 6 BIJAK (L)
-MUHAMMAD ALIF HAIKAL BIN RASHIDAN - 6 BIJAK (L)
-MUHAMMAD FIRAS NAUFAL BIN MOHD NASIR - 6 BIJAK (L)
-NUR ATIKAH UMAIRAH BINTI MOHD ADELI - 6 BIJAK (P)
-RUMAH SUKAN: BENDAHARA (KUNING)
-AARIZ DANIEL ZAFRIL BIN ABU SUNAI - 1 BESTARI (L)
-AIRA INSYIRAH BINTI NORSHAMSIDAR - 1 BESTARI (P)
-EMBUN ADRA MARISSA BINTI MOHD ZUKI - 1 BESTARI (P)
-HADIF ISSA BIN MOHAMMAD HASRUL NIZAM - 1 BESTARI (L)
-MUHAMMAD FAEQ AQID BIN MOHD YUSRI - 1 BESTARI (L)
-NUR AINATUL MARDIYAH BINTI ISMAIL - 1 BESTARI (P)
-NUR HAYFA BINTI RIZUN - 1 BESTARI (P)
-IMAN THAQIF BIN MOHD TAMIMI NABIL FIKRI - 1 BIJAK (L)
-MUHAMMAD ADAM RIZQY BIN MOHAMMAD RUSDI - 1 BIJAK (L)
-NAURA AFEEYA BINTI MOHD HARRIS - 1 BIJAK (P)
-NUR AFRINA DELISHA BINTI AMIZULKHEZER - 1 BIJAK (P)
-AATHIF MIRZA BIN MOHD MUHAIMIN - 2 BESTARI (L)
-AIDEED NAQIF BIN ZULKEFLI - 2 BESTARI (L)
-NOR FATHIA BINTI MOHD FAZRUL - 2 BESTARI (P)
-NURIN FARWIZAH ALFANISA BINTI MOHAMMAD FAUZI - 2 BESTARI (P)
-NURYN KHAYLA BINTI MOHD NURIL ISMAR - 2 BESTARI (P)
-SITI MARYAM EMELIN HANI BINTI MEH - 2 BESTARI (P)
-ALIFF IRSYAD BIN MOHD NIZAM - 2 BIJAK (L)
-ANIQ KHALISH BIN SAYUTI - 2 BIJAK (L)
-MUHAMMAD ARASH MIRZA BIN MD SAMSARIZAN - 2 BIJAK (L)
-MUHAMMAD BADRUL HAKIM BIN BAKHTIAR - 2 BIJAK (L)
-MUHAMMAD DANISH ADHA BIN MUHAMAD KHAIRIE - 2 BIJAK (L)
-MUHAMMAD DANISH AFEEF BIN MOHD SAIFUL - 2 BIJAK (L)
-MUHAMMAD SHAQIL BIN MUHAMMAD SHAHRIL - 2 BIJAK (L)
-NIK AAFIYAH NAFEESA BINTI NIK AZMAN - 2 BIJAK (P)
-AMANDA SAFIYYA BINTI MOHD AZRI - 3 BESTARI (P)
-AMZAR DARWISY BIN ABDUL RAZAK - 3 BESTARI (L)
-AQILAH UMAIRAH BINTI MOHAMAD HAFIZ - 3 BESTARI (P)
-MUHAMMAD AQIL HAFIY BIN ABU HASAN - 3 BESTARI (L)
-MUHAMMAD RIZQIN HAZIQ BIN RASHIDY - 3 BESTARI (L)
-NUR AKIFA NAIRA BINTI MOHD AMAR - 3 BESTARI (P)
-NUR ERINKA DARWISYAH BINTI ABDULLAH - 3 BESTARI (P)
-NUR SYIFA MEDINA BINTI ABDUL RAHIM - 3 BESTARI (P)
-NURSHAFINA BINTI MUHAMAD TOEF - 3 BESTARI (P)
-SHARIFAH NUR ZULAIKHA BINTI SYED MUHAMAD ZAKRY - 3 BESTARI (P)
-MOHAMAD AKIEFF NAUFAL BIN MOHAMAD FITRI - 3 BIJAK (L)
-MUHAMMAD FAUZAN BIN MOHD FARUQI - 3 BIJAK (L)
-MUHAMMAD ALIF NADZHAN BIN MOHD NADZREE - 4 BESTARI (L)
-MUHAMMAD FARIS RAYYAN BIN MOHAMAD FAISAL - 4 BESTARI (L)
-MUHAMMAD KHALISH AQIB BIN MOHD YUSRI - 4 BESTARI (L)
-NUR AMRINA ROSYADA BINTI MOHD REDHA - 4 BESTARI (P)
-NUR DAMIA BINTI MOHD HIZANI - 4 BESTARI (P)
-NUR DINI HUSNINA BINTI MOHD SYHAUKHI - 4 BESTARI (P)
-MUHAMMAD AKID FIRASH MUHAMMAD AMSYAR - 4 BIJAK (L)
-MUHAMMAD AKIL SAZWAN BIN ROSMAINI - 4 BIJAK (L)
-MUHAMMAD ZHARIF BIN MOHD ZARUL HUZAIMIE - 4 BIJAK (L)
-NUR AISY SYIFAA BINTI ABDUL FATTAH - 4 BIJAK (P)
-AFRA DHIA ZAHRA BINTI AHMAD ZULKHOIRY - 5 BESTARI (P)
-FIRAS ARYAN BIN AHMAD FAUHAT - 5 BESTARI (L)
-HANNAN SOFIYYAH BINTI MOHD AZUAN - 5 BESTARI (P)
-MUHAMMAD DHAIFAN RIFQI BIN FADZIL - 5 BESTARI (L)
-MUHAMMAD KHALISH THAQIF BIN MOHD NURIL ISMAR - 5 BESTARI (L)
-MUHAMMAD RAIQARL DARWISH BIN MOHD ZUKI - 5 BESTARI (L)
-MUHAMMAD WAFIY IRHAM BIN MOHD RIZAL - 5 BESTARI (L)
-NUR AQILAH HAFIYA BINTI MUHAMMAD FUZIR - 5 BESTARI (P)
-NURUL AINA NABILAH BINTI MOHD HIDAYAT - 5 BESTARI (P)
-ZARIF IRSYAD BIN ZARIL NAZRI - 5 BESTARI (L)
-AIMY ARISSA BINTI AZWANDI - 5 BIJAK (P)
-MIRZA EYZAREEL IZZWANDY BIN MASRI - 5 BIJAK (L)
-MUHAMMAD AFIF AMSYAR BIN NORAZLAN - 5 BIJAK (L)
-MUHAMMAD AFIQ DANIAL BIN MARKHAIRIL AZMAN - 5 BIJAK (L)
-MUHAMMAD AMMAR RAYYAN BIN MOHD LATIF - 5 BIJAK (L)
-NUR ALIYA FARHANA BINTI MOHD SHAHRIL - 5 BIJAK (P)
-NUR TASHINA ZALIKHA BINTI MOHD TARMIZI - 5 BIJAK (P)
-IMAN QAIS BIN MOHD TAMIMI NABIL FIKRI - 6 BESTARI (L)
-IWANA BATRISYIA BINTI SHAIFUL IZWAN - 6 BESTARI (P)
-NUR DAMIA KAISARA BINTI RAHMADI - 6 BESTARI (P)
-MUHAMMAD AFFIS RIZKY BIN MHD ZAMRI - 6 BIJAK (L)
-MUHAMMAD AQIL MUHAIMIN BIN MOHD ASZUWARDIE - 6 BIJAK (L)
-MUHAMMAD LUQMAN HAKIM BIN SUZALI - 6 BIJAK (L)
-MYA SAFFIYA BINTI MOHD SHAHROL AMIR - 6 BIJAK (P)
-NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
-`;
-
-        function parseStudents() {
-            let currentHouse = "", students = [];
-            rawStudentData.split('\n').forEach(line => {
-                line = line.trim();
-                if(!line || line.startsWith("Jumlah Ahli:")) return;
-                if(line.startsWith("RUMAH SUKAN:")) {
-                    const h = line.replace("RUMAH SUKAN: ", "");
-                    if(h.includes("TEMENGGUNG")) currentHouse = "Temenggung (Hijau)";
-                    else if(h.includes("SYAHBANDAR")) currentHouse = "Syahbandar (Merah)";
-                    else if(h.includes("LAKSAMANA")) currentHouse = "Laksamana (Biru)";
-                    else if(h.includes("BENDAHARA")) currentHouse = "Bendahara (Kuning)";
-                } else {
-                    const parts = line.split(' - ');
-                    if(parts.length >= 2) {
-                        students.push({
-                            name: parts[0].trim(),
-                            house: currentHouse,
-                            gender: parts[1].match(/\(([LP])\)/)?.[1] === 'L' ? 'Lelaki' : 'Perempuan',
-                            year: parseInt(parts[1].match(/^(\d)/)?.[1] || 0)
-                        });
-                    }
-                }
-            });
-            return students;
-        }
-        window.allStudents = parseStudents();
-
-        document.addEventListener('DOMContentLoaded', () => {
-            lucide.createIcons();
-            const loaderCheck = setInterval(() => {
-                if (isDbReady || !window.appId) {
-                    clearInterval(loaderCheck);
-                    document.getElementById('loader').classList.add('hidden');
-                    document.getElementById('main-content').classList.remove('hidden');
-                    renderHome();
-                }
-            }, 500);
-        });
-
-    </script>
-    
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
-        body { font-family: 'Inter', sans-serif; }
-        .fade-in { animation: fadeIn 0.3s ease-in-out; }
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-        .glowing-green { box-shadow: 0 0 15px rgba(34, 197, 94, 0.6); border-color: #22c55e !important; animation: pulse-glow 2s infinite; }
-        @keyframes pulse-glow { 0%, 100% { box-shadow: 0 0 10px rgba(34, 197, 94, 0.4); } 50% { box-shadow: 0 0 20px rgba(34, 197, 94, 0.8); } }
-        @media print {
-            body { background: white; padding: 0 !important; margin: 0 !important; }
-            header, .print-hide, #notification, button { display: none !important; }
-            #print-area { display: block !important; width: 100%; margin: 0; padding: 0; }
-            .shadow-sm, .shadow-md, .shadow-lg { box-shadow: none !important; }
-            .border { border-color: #ccc !important; }
-            .bg-white, .bg-slate-50, .bg-red-50, .bg-blue-50, .bg-yellow-50, .bg-emerald-50 { background: white !important; }
-            .print-break-inside-avoid { break-inside: avoid; }
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; }
+        
+        /* Custom Checkbox Styling */
+        .sukantara-cb {
+            width: 1.25rem; height: 1.25rem;
+            border-radius: 0.25rem;
+            cursor: pointer;
         }
+        
+        /* Loader */
+        .loader {
+            border: 4px solid #f3f3f3; border-top: 4px solid #3b82f6;
+            border-radius: 50%; width: 24px; height: 24px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
     </style>
 </head>
-<body class="min-h-screen bg-slate-50 text-slate-800 pb-20">
+<body class="text-gray-800">
 
-    <input type="hidden" id="current-view" value="home">
-
-    <header class="bg-emerald-700 text-white p-4 shadow-md sticky top-0 z-30">
-        <div class="max-w-4xl mx-auto flex items-center justify-between">
-            <div class="flex items-center gap-3">
-                <i data-lucide="trophy" class="w-8 h-8 text-yellow-300"></i>
-                <div>
-                    <h1 class="font-bold text-lg leading-tight">Sistem Olahraga</h1>
-                    <p class="text-xs text-emerald-200">SK (Felda) Laka Selatan</p>
-                </div>
-            </div>
-            <button id="btn-home-nav" onclick="changeView('home')" class="hidden flex items-center gap-1 text-sm bg-emerald-800 hover:bg-emerald-900 px-3 py-1.5 rounded-full transition">
-                <i data-lucide="home" class="w-4 h-4"></i> Utama
-            </button>
-        </div>
-    </header>
-
-    <div id="notification" class="fixed top-20 left-1/2 transform -translate-x-1/2 px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 hidden transition-all duration-300">
-        <i id="notif-icon" data-lucide="check-circle-2" class="w-5 h-5"></i>
-        <span id="notif-msg" class="text-sm font-medium"></span>
+    <!-- Notification Toast -->
+    <div id="toast" class="fixed top-5 right-5 transform transition-all duration-300 translate-x-full opacity-0 z-50 rounded-lg p-4 text-white font-medium shadow-lg flex items-center gap-2">
+        <i id="toast-icon"></i>
+        <span id="toast-msg"></span>
     </div>
 
-    <main class="max-w-4xl mx-auto p-4 relative">
-        <div id="loader" class="flex flex-col items-center justify-center py-20 text-emerald-600">
-            <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-emerald-600 mb-4"></div>
-            <p class="font-medium animate-pulse">Menyambung ke Pangkalan Data Cloud...</p>
+    <!-- Navbar -->
+    <nav class="bg-blue-800 text-white shadow-md">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between h-16 items-center">
+                <div class="flex items-center gap-3">
+                    <i data-lucide="activity" class="w-6 h-6"></i>
+                    <span class="font-bold text-xl tracking-tight">KOT34 SKFLS</span>
+                </div>
+                <div class="flex items-center gap-4">
+                    <select id="role-selector" class="bg-blue-700 border-none text-white text-sm rounded-md py-1 px-2 focus:ring-0 cursor-pointer">
+                        <option value="guru">Mod Guru (Kemasukan)</option>
+                        <option value="admin">Mod Admin (Pengesahan)</option>
+                    </select>
+                </div>
+            </div>
         </div>
-        <div id="main-content" class="hidden"></div>
+    </nav>
+
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        
+        <div class="mb-8">
+            <h1 class="text-2xl font-bold text-gray-900">Modul Sukantara</h1>
+            <p class="text-gray-500">Perekodan kehadiran dan pencapaian sukantara murid.</p>
+        </div>
+
+        <!-- Admin View (Hidden by default) -->
+        <div id="admin-view" class="hidden space-y-6">
+            <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+                <h2 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                    <i data-lucide="shield-check" class="w-5 h-5 text-blue-600"></i> Pengesahan Keputusan
+                </h2>
+                <div id="pending-approvals-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <!-- Pending items injected here -->
+                    <div class="text-gray-500 italic text-sm py-4">Memuatkan data pengesahan...</div>
+                </div>
+            </div>
+            
+            <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+                <h2 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                    <i data-lucide="bar-chart-2" class="w-5 h-5 text-green-600"></i> Papan Mata Sukantara Keseluruhan
+                </h2>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-gray-50 border-b">
+                                <th class="p-3 text-sm font-semibold text-gray-600">Rumah Sukan</th>
+                                <th class="p-3 text-sm font-semibold text-center text-gray-600">Mata Hadir</th>
+                                <th class="p-3 text-sm font-semibold text-center text-gray-600">Mata Menyertai</th>
+                                <th class="p-3 text-sm font-semibold text-center text-gray-600">Mata Melepasi</th>
+                                <th class="p-3 text-sm font-semibold text-center text-gray-600">Jumlah Besar</th>
+                            </tr>
+                        </thead>
+                        <tbody id="leaderboard-body">
+                            <!-- Leaderboard stats here -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Guru View -->
+        <div id="guru-view" class="space-y-6">
+            <!-- Selectors -->
+            <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Pilih Acara</label>
+                        <select id="event-selector" class="w-full border-gray-300 rounded-lg shadow-sm focus:border-blue-500 focus:ring-blue-500 p-2.5 border">
+                            <option value="">-- Pilih Acara --</option>
+                            <option value="100m">100 Meter (Tahun 1 - 6)</option>
+                            <option value="lompat_jauh">Lompat Jauh (Tahun 3 - 6)</option>
+                            <option value="lontar_peluru">Lontar Peluru (Tahun 3 - 6)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Pilih Rumah Sukan</label>
+                        <select id="house-selector" class="w-full border-gray-300 rounded-lg shadow-sm focus:border-blue-500 focus:ring-blue-500 p-2.5 border">
+                            <option value="">-- Pilih Rumah Sukan --</option>
+                            <option value="TEMENGGUNG">Temenggung (Hijau)</option>
+                            <option value="SYAHBANDAR">Syahbandar (Merah)</option>
+                            <option value="LAKSAMANA">Laksamana (Biru)</option>
+                            <option value="BENDAHARA">Bendahara (Kuning)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="mt-4 flex justify-end">
+                    <button id="load-form-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-6 rounded-lg transition-colors flex items-center gap-2">
+                        <i data-lucide="search" class="w-4 h-4"></i> Papar Senarai Nama
+                    </button>
+                </div>
+            </div>
+
+            <!-- Form Table Container -->
+            <div id="form-container" class="hidden bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                <div class="bg-gray-50 px-6 py-4 border-b border-gray-200 flex justify-between items-center">
+                    <div>
+                        <h3 id="form-title" class="font-bold text-gray-800 text-lg">Senarai Murid</h3>
+                        <p id="form-subtitle" class="text-sm text-gray-500">Sila tandakan pencapaian murid. Perubahan disimpan secara automatik.</p>
+                    </div>
+                    <div id="status-badge" class="px-3 py-1 rounded-full text-sm font-medium bg-gray-100 text-gray-600 border border-gray-200">
+                        Belum Dihantar
+                    </div>
+                </div>
+                
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse min-w-[800px]">
+                        <thead>
+                            <tr class="bg-gray-100">
+                                <th class="p-3 border-b border-gray-200 w-12 text-center text-sm font-semibold text-gray-600">Bil</th>
+                                <th class="p-3 border-b border-gray-200 text-sm font-semibold text-gray-600">Nama Penuh</th>
+                                <th class="p-3 border-b border-gray-200 w-32 text-center text-sm font-semibold text-gray-600">Kelas</th>
+                                <th class="p-3 border-b border-gray-200 w-24 text-center text-sm font-semibold text-gray-600 bg-blue-50">Hadir</th>
+                                <th class="p-3 border-b border-gray-200 w-24 text-center text-sm font-semibold text-gray-600 bg-green-50">Menyertai</th>
+                                <th class="p-3 border-b border-gray-200 w-24 text-center text-sm font-semibold text-gray-600 bg-yellow-50">Melepasi</th>
+                            </tr>
+                        </thead>
+                        <tbody id="students-tbody" class="divide-y divide-gray-200">
+                            <!-- Rows generated via JS -->
+                        </tbody>
+                    </table>
+                </div>
+                
+                <div class="p-6 bg-gray-50 border-t border-gray-200 flex justify-between items-center">
+                    <div class="text-sm text-gray-500">
+                        * Nota: Menanda "Melepasi" akan automatik menanda "Menyertai" dan "Hadir".
+                    </div>
+                    <button id="submit-btn" class="bg-green-600 hover:bg-green-700 text-white font-medium py-2 px-6 rounded-lg transition-colors flex items-center gap-2">
+                        <i data-lucide="send" class="w-4 h-4"></i> Hantar Untuk Pengesahan
+                    </button>
+                </div>
+            </div>
+        </div>
     </main>
 
-    <script>
-        // --- CENTRAL CONFIGURATION & HELPERS ---
-        const EVENTS = ["50M", "60M", "80M", "100M", "200M", "4x100M", "Lompat Jauh", "Lompat Tinggi", "Lontar Peluru", "Sukaneka Tahap 1", "Tarik Tali (Sukaneka L)", "Terompah Gergasi (Sukaneka P)"];
-        const CATEGORIES = ["L12", "P12", "L11", "P11", "L9", "P9", "L8", "P8", "L Pra", "P Pra", "Terbuka L", "Terbuka P", "Terbuka"];
-        const HOUSES = {
-            Bendahara: { key: 'Bendahara', name: "Bendahara (Kuning)", color: 'bg-yellow-400', txtColor: 'text-yellow-600', border: 'border-yellow-500', subtitle: 'Kuning' },
-            Syahbandar: { key: 'Syahbandar', name: "Syahbandar (Merah)", color: 'bg-red-500', txtColor: 'text-red-600', border: 'border-red-600', subtitle: 'Merah' },
-            Laksamana: { key: 'Laksamana', name: "Laksamana (Biru)", color: 'bg-blue-500', txtColor: 'text-blue-600', border: 'border-blue-600', subtitle: 'Biru' },
-            Temenggung: { key: 'Temenggung', name: "Temenggung (Hijau)", color: 'bg-emerald-500', txtColor: 'text-emerald-600', border: 'border-emerald-600', subtitle: 'Hijau' }
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, setDoc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firebase Configuration
+        const firebaseConfig = {
+            apiKey: "AIzaSyAdj_sz-lv5ME4OwLCOUqpUuXhToVcKE-0",
+            authDomain: "sukantara-skfls.firebaseapp.com",
+            projectId: "sukantara-skfls",
+            storageBucket: "sukantara-skfls.firebasestorage.app",
+            messagingSenderId: "576749012108",
+            appId: "1:576749012108:web:97e78bb90e68edc3c1a7a9"
         };
-        const MEDAL_MAP = { 'Emas': 'emas', 'Johan': 'emas', 'Perak': 'perak', 'Naib Johan': 'perak', 'Gangsa': 'gangsa', 'Ketiga': 'gangsa', 'Keempat': 'keempat', 'Kelima': 'kelima' };
-        const MEDAL_PTS = { emas: 5, perak: 3, gangsa: 2, keempat: 1, kelima: 0 };
+        
+        let db, auth;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'sukantara-skfls';
+        let isFirebaseReady = false;
+        
+        // Initialize Firebase with isolated authentication guard
+        try {
+            const app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
 
-        const getHouseKey = (str) => {
-            if(!str) return null;
-            if(/Merah|Syahbandar/.test(str)) return 'Syahbandar';
-            if(/Biru|Laksamana/.test(str)) return 'Laksamana';
-            if(/Kuning|Bendahara/.test(str)) return 'Bendahara';
-            if(/Hijau|Temenggung/.test(str)) return 'Temenggung';
-            return null;
-        };
-
-        const generateOptions = (arr, prompt) => `<option value="" disabled selected>${prompt}</option>` + arr.map(e => `<option value="${e}">${e}</option>`).join('');
-
-        const calculatePoints = () => {
-            const recs = window.appContext ? window.appContext.getRecords() : [];
-            const pts = {};
-            Object.keys(HOUSES).forEach(k => pts[k] = { emas:0, perak:0, gangsa:0, keempat:0, kelima:0, sukantara:0, mata:0, ...HOUSES[k] });
-            
-            recs.forEach(r => {
-                const h = getHouseKey(r.athleteHouse);
-                if (!h) return;
-                if (r.type === 'sukantara') {
-                    const m = parseInt(r.mataSukantara) || 0;
-                    pts[h].sukantara += m; pts[h].mata += m;
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
                 } else {
-                    const mk = MEDAL_MAP[r.medal];
-                    if (mk) { pts[h][mk]++; pts[h].mata += MEDAL_PTS[mk]; }
+                    await signInAnonymously(auth);
                 }
-            });
-            return Object.values(pts).sort((a,b) => b.mata - a.mata);
-        };
-
-        // --- CORE UI FUNCTIONS ---
-        function showNotification(message, type = 'success') {
-            const el = document.getElementById('notification');
-            document.getElementById('notif-msg').textContent = message;
-            const isSuccess = type === 'success';
-            el.className = `fixed top-20 left-1/2 transform -translate-x-1/2 px-4 py-2 rounded-full shadow-lg z-50 flex items-center gap-2 border fade-in ${isSuccess ? 'bg-green-100 border-green-500 text-green-800' : 'bg-red-100 border-red-500 text-red-800'}`;
-            document.getElementById('notif-icon').setAttribute('data-lucide', isSuccess ? 'check-circle-2' : 'alert-circle');
-            lucide.createIcons();
-            el.classList.remove('hidden');
-            setTimeout(() => el.classList.add('hidden'), 4000);
-        }
-
-        const VIEW_MAP = {
-            home: renderHome, form: renderForm, ranking: renderRanking, records: renderRecords,
-            admin_login: renderAdminLogin, admin_dashboard: renderAdminDashboard, final_results: renderFinalResults,
-            registration_form: renderRegistrationForm, registration_list: renderRegistrationList, schedule: renderSchedule
-        };
-
-        function changeView(v) {
-            document.getElementById('current-view').value = v;
-            document.getElementById('btn-home-nav').classList.toggle('hidden', v === 'home');
-            if (VIEW_MAP[v]) VIEW_MAP[v]();
-            setTimeout(() => lucide.createIcons(), 50);
-        }
-
-        function triggerReRender() { changeView(document.getElementById('current-view').value); }
-
-        function renderHome() {
-            const recs = window.appContext ? window.appContext.getRecords() : [];
-            const isAdmin = window.appContext ? window.appContext.getIsAdmin() : false;
-            const ongoing = (window.appContext ? window.appContext.getSchedule() : []).find(s => s.status === 'ongoing');
+            } catch (authErr) {
+                console.warn("Firebase Auth bypassed:", authErr.message);
+            }
             
-            const houseHTML = calculatePoints().map((h, i) => `
-                <div class="rounded-xl p-3 flex flex-col items-center justify-center relative overflow-hidden shadow-sm border border-slate-100 ${i===0 ? 'ring-2 ring-yellow-400 transform scale-105 z-10' : ''}">
-                    <div class="absolute inset-0 opacity-10 ${h.color}"></div>
-                    <h4 class="font-black text-lg uppercase z-10 ${h.txtColor} leading-tight">${h.key}</h4>
-                    <span class="text-[10px] font-bold text-slate-400 uppercase z-10 mb-1">(${h.subtitle})</span>
-                    <div class="text-3xl font-black text-slate-800 my-1 z-10">${h.mata} <span class="text-xs font-semibold text-slate-500">Mata</span></div>
-                    <div class="flex gap-1.5 text-[10px] font-bold z-10">
-                        <span class="bg-yellow-100 text-yellow-700 px-1.5 py-0.5 rounded">${h.emas} Emas</span>
-                        <span class="bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">${h.perak} Perak</span>
-                        <span class="bg-orange-100 text-orange-800 px-1.5 py-0.5 rounded">${h.gangsa} Gangsa</span>
-                    </div>
-                    ${h.sukantara > 0 ? `<div class="mt-1 text-[10px] text-blue-600 font-bold z-10">+${h.sukantara} Sukantara</div>` : ''}
-                </div>
-            `).join('');
-
-            document.getElementById('main-content').innerHTML = `
-                <div class="space-y-6 mt-4 fade-in">
-                    <div class="text-center space-y-2 mb-6 bg-white p-6 rounded-2xl shadow-sm border border-slate-200 relative overflow-hidden">
-                        ${ongoing ? `<div class="absolute top-0 left-0 right-0 bg-green-500 text-white text-xs font-bold py-1 animate-pulse">SEDANG BERLANGSUNG: ${ongoing.eventName.toUpperCase()}</div><div class="pt-4"></div>` : ''}
-                        <div class="flex justify-center mb-2"><i data-lucide="trophy" class="w-12 h-12 text-emerald-600"></i></div>
-                        <h2 class="text-2xl font-bold text-slate-800">Kejohanan Olahraga Tahunan SK (Felda) Laka Selatan Ke-34</h2>
-                        <p class="text-slate-500 text-sm">Status Data: Bersambung (Live Sync)</p>
-                    </div>
-
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
-                        <button onclick="changeView('registration_form')" class="bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 p-4 rounded-xl shadow-sm flex items-center justify-center gap-2 group"><i data-lucide="users" class="w-5 h-5 text-indigo-600 group-hover:scale-110"></i><span class="font-bold text-sm text-indigo-900">Daftar Atlet</span></button>
-                        <button onclick="changeView('registration_list')" class="bg-purple-50 border border-purple-200 hover:bg-purple-100 p-4 rounded-xl shadow-sm flex items-center justify-center gap-2 group"><i data-lucide="clipboard-list" class="w-5 h-5 text-purple-600 group-hover:scale-110"></i><span class="font-bold text-sm text-purple-900">Semak Pendaftaran</span></button>
-                        <button onclick="changeView('schedule')" class="bg-teal-50 border border-teal-200 hover:bg-teal-100 p-4 rounded-xl shadow-sm flex items-center justify-center gap-2 group"><i data-lucide="calendar-clock" class="w-5 h-5 text-teal-600 group-hover:scale-110"></i><span class="font-bold text-sm text-teal-900">Jadual Live</span></button>
-                    </div>
-
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <button onclick="changeView('form')" class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 hover:border-emerald-500 hover:shadow-md flex flex-col items-center gap-4 group">
-                            <div class="bg-emerald-100 p-4 rounded-full group-hover:scale-110 transition-transform"><i data-lucide="medal" class="w-8 h-8 text-emerald-600"></i></div>
-                            <div class="text-center"><h3 class="font-bold text-lg">Rekod Keputusan Acara</h3><p class="text-sm text-slate-500">Guru merekod pemenang akhir di sini</p></div>
-                        </button>
-                        <button onclick="changeView('ranking')" class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 hover:border-blue-500 hover:shadow-md flex flex-col items-center gap-4 group">
-                            <div class="bg-blue-100 p-4 rounded-full group-hover:scale-110 transition-transform"><i data-lucide="list-ordered" class="w-8 h-8 text-blue-600"></i></div>
-                            <div class="text-center"><h3 class="font-bold text-lg">Lihat Ranking Terkini</h3><p class="text-sm text-slate-500">Kedudukan Olahragawan/wati</p></div>
-                        </button>
-                    </div>
-
-                    <button onclick="changeView('final_results')" class="w-full bg-gradient-to-r from-amber-400 to-orange-500 text-white p-4 rounded-2xl shadow-md border border-orange-400 hover:-translate-y-1 transform transition flex items-center justify-center gap-3 group">
-                        <i data-lucide="award" class="w-7 h-7 group-hover:scale-110 transition-transform"></i><span class="font-bold text-lg tracking-wide">LIHAT KEPUTUSAN KESELURUHAN</span>
-                    </button>
-
-                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden mt-6">
-                        <div class="bg-slate-50 px-5 py-3 border-b border-slate-200 flex justify-between"><h3 class="font-bold flex gap-2"><i data-lucide="trophy" class="w-4 h-4 text-yellow-500"></i> Kedudukan Rumah Sukan</h3><span class="text-xs text-slate-500 font-medium bg-slate-200 px-2 py-1 rounded hidden sm:inline">Johan (5) | Naib Johan (3) | Tempat Ketiga (2) | Tempat Keempat (1)</span></div>
-                        <div class="p-4 grid grid-cols-2 md:grid-cols-4 gap-3">${houseHTML}</div>
-                    </div>
-
-                    <div class="mt-8 bg-slate-100 rounded-xl p-4 flex items-center justify-between shadow-inner">
-                        <div><p class="text-sm text-slate-500 font-medium">Jumlah Acara Direkodkan</p><p class="text-2xl font-bold text-slate-800">${recs.length} <span class="text-base font-normal">acara</span></p></div>
-                        <div class="flex flex-col items-end gap-2">
-                            <button onclick="changeView('records')" class="text-emerald-600 text-sm font-medium hover:underline flex gap-1">Lihat Semua Rekod</button>
-                            <button onclick="changeView('${isAdmin ? 'admin_dashboard' : 'admin_login'}')" class="bg-slate-800 text-white text-xs px-3 py-1.5 rounded-md flex gap-1"><i data-lucide="shield-alert" class="w-3 h-3"></i> Panel Admin</button>
-                        </div>
-                    </div>
-                </div>`;
+            isFirebaseReady = true;
+            setupRealtimeListeners();
+        } catch(e) {
+            console.error("Firebase Initialization Error:", e);
+            showNotification("Sistem berjalan dalam mod luar talian (LocalStorage).", "info");
         }
 
-        function getFilteredAthletes(h, c) {
-            if(!h || !c) return [];
-            let gen = 'All';
-            if (c.includes(' L') || c.startsWith('L')) gen = 'Lelaki';
-            else if (c.includes(' P') || c.startsWith('P')) gen = 'Perempuan';
+        // Global State
+        let currentRole = 'guru';
+        let currentEvent = '';
+        let currentHouse = '';
+        let localFormState = {}; 
+        let allSubmissions = {};
 
-            return window.allStudents.filter(s => {
-                if(s.house !== h) return false;
-                if(gen !== 'All' && s.gender !== gen) return false;
-                if(!c.includes('Terbuka')) {
-                    if(c.includes('12')) return s.year === 6;
-                    if(c.includes('11')) return s.year === 4 || s.year === 5;
-                    if(c.includes('9')) return s.year === 3;
-                    if(c.includes('8')) return s.year === 1 || s.year === 2;
-                    if(c.includes('Pra')) return s.year === 0;
-                }
+        // LocalStorage fallback helpers
+        function getLocalSubmissions() {
+            try {
+                return JSON.parse(localStorage.getItem('sukantara_entries') || '{}');
+            } catch(e) { return {}; }
+        }
+
+        function saveLocalSubmission(docId, data) {
+            try {
+                const localData = getLocalSubmissions();
+                localData[docId] = { ...(localData[docId] || {}), ...data };
+                localStorage.setItem('sukantara_entries', JSON.stringify(localData));
+            } catch(e) { console.error(e); }
+        }
+
+        // Student Data Records
+        const rawStudentData = [
+            // TEMENGGUNG - TAHAP 1 PEREMPUAN
+            { n: "KU NUR AIRA KAISARA BINTI KU SOFIAN", c: "1 BESTARI (P)", h: "TEMENGGUNG", y: 1 },
+            { n: "MUAZARA SHAFIYAH BINTI MUHSANI", c: "1 BESTARI (P)", h: "TEMENGGUNG", y: 1 },
+            { n: "NUR DAHLIA FARHANI BINTI ABDULLAH", c: "1 BESTARI (P)", h: "TEMENGGUNG", y: 1 },
+            { n: "NUR QASEH FATHIAH BINTI AMIRUL RIDZWAN", c: "1 BESTARI (P)", h: "TEMENGGUNG", y: 1 },
+            { n: "NOR IZZARA FATIHAH BINTI ABDUL RAHMAN", c: "1 BIJAK (P)", h: "TEMENGGUNG", y: 1 },
+            { n: "NUR AKILA FARISSYA BINTI MUHAMMAD AMSYAR", c: "1 BIJAK (P)", h: "TEMENGGUNG", y: 1 },
+            { n: "NUR RAYSHA SUMAYYAH BINTI ROHIZAN", c: "2 BESTARI (P)", h: "TEMENGGUNG", y: 2 },
+            { n: "NUR ARISSA SOFEAA BINTI MOHD FAIZAL", c: "2 BIJAK (P)", h: "TEMENGGUNG", y: 2 },
+            { n: "NUR AUNI QAISARA BINTI MUHAMMAD ASRI", c: "2 BIJAK (P)", h: "TEMENGGUNG", y: 2 },
+            { n: "NUR HANIS QALESYA BINTI RASHIDY", c: "2 BIJAK (P)", h: "TEMENGGUNG", y: 2 },
+            { n: "PUTERI ANNISA FAIHA BINTI ABDUL RAHMAN", c: "2 BIJAK (P)", h: "TEMENGGUNG", y: 2 },
+            { n: "PUTRI NUR ADRIANA BINTI MUHAMMAD ZHIROD", c: "2 BIJAK (P)", h: "TEMENGGUNG", y: 2 },
+            { n: "SERI HANI BINTI SHAIFUL SHUAIDI", c: "2 BIJAK (P)", h: "TEMENGGUNG", y: 2 },
+            { n: "AIRIS INARA AISY", c: "3 BESTARI (P)", h: "TEMENGGUNG", y: 3 },
+            { n: "AURORA MALAIKA BINTI MUHAMAD FAIZAL", c: "3 BESTARI (P)", h: "TEMENGGUNG", y: 3 },
+            { n: "NUR AAIRA SAFIYYA BINTI MOHAMAD REDZUAN", c: "3 BESTARI (P)", h: "TEMENGGUNG", y: 3 },
+            { n: "NUR ARISHA SAFIYA BINTI MOHD HAMIZI", c: "3 BIJAK (P)", h: "TEMENGGUNG", y: 3 },
+            { n: "NUR JANNAH BINTI SARIMAN", c: "3 BIJAK (P)", h: "TEMENGGUNG", y: 3 },
+            { n: "RAISHA ADAWIYAH BINTI UMMAR SHAHAFF", c: "3 BIJAK (P)", h: "TEMENGGUNG", y: 3 },
+            // TEMENGGUNG - TAHAP 2 LELAKI
+            { n: "MUHAMMAD HARRAZ AMSYAR ABDUL MANAF", c: "4 BESTARI (L)", h: "TEMENGGUNG", y: 4 },
+            { n: "MUHAMMAD ASSAF KHALIFAH BIN ROSYAZI", c: "4 BIJAK (L)", h: "TEMENGGUNG", y: 4 },
+            { n: "MUHAMMAD FATTAH ALI BIN MUHAMAD FUAD", c: "4 BIJAK (L)", h: "TEMENGGUNG", y: 4 },
+            { n: "MUHAMMAD IMAN NAUFAL BIN MOHD NAZRI", c: "4 BIJAK (L)", h: "TEMENGGUNG", y: 4 },
+            { n: "MUHAMMAD SYAMIL RIDWAN BIN RAMLI", c: "4 BIJAK (L)", h: "TEMENGGUNG", y: 4 },
+            { n: "MUHAMMAD THAQIF SYAFI BIN MD NASIR", c: "4 BIJAK (L)", h: "TEMENGGUNG", y: 4 },
+            { n: "MUHAMAD AFIQ FIRDAUS BIN MOHD NORDIN", c: "5 BIJAK (L)", h: "TEMENGGUNG", y: 5 },
+            { n: "MUHAMMAD AMEER HAZIQ BIN MUHD SYAHRIL", c: "5 BIJAK (L)", h: "TEMENGGUNG", y: 5 },
+            { n: "MUHAMMAD ANIF ASYARAF BIN ABD KADIR", c: "5 BIJAK (L)", h: "TEMENGGUNG", y: 5 },
+            { n: "MUHAMMAD DANIAL RIZQI BIN MUHAMMAD IZWAN", c: "5 BIJAK (L)", h: "TEMENGGUNG", y: 5 },
+            { n: "MUHAMMAD FAYYADH NAUFAL BIN MOHD NAZRI", c: "5 BIJAK (L)", h: "TEMENGGUNG", y: 5 },
+            { n: "ADIB KHALIS BIN SAYUTI", c: "6 BESTARI (L)", h: "TEMENGGUNG", y: 6 },
+            { n: "MUHAMMAD AFIQ QUSYAIRI BIN KHALIL", c: "6 BESTARI (L)", h: "TEMENGGUNG", y: 6 },
+            { n: "MUHAMMAD AMMAR AZWAR BIN MOHD LATIF", c: "6 BESTARI (L)", h: "TEMENGGUNG", y: 6 },
+            { n: "MUHAMMAD ARIQ AFFANDI BIN NOR'AMIRRUL", c: "6 BESTARI (L)", h: "TEMENGGUNG", y: 6 },
+            { n: "MUHAMMAD RAYYAN ISKANDAR BIN MOHD SHAHRIL", c: "6 BESTARI (L)", h: "TEMENGGUNG", y: 6 },
+            { n: "MOHAMAD IKRAM BIN MOHAMAD JASNI", c: "6 BIJAK (L)", h: "TEMENGGUNG", y: 6 },
+            { n: "MUHAMMAD AFIQ BIN AIZRIAN", c: "6 BIJAK (L)", h: "TEMENGGUNG", y: 6 },
+            { n: "MUHAMMAD RAYYAN BIN UMMAR SHAHAFF", c: "6 BIJAK (L)", h: "TEMENGGUNG", y: 6 },
+            // TEMENGGUNG - TAHAP 2 PEREMPUAN
+            { n: "AISYAH NADHIRA BINTI FAKHRORAZI", c: "4 BESTARI (P)", h: "TEMENGGUNG", y: 4 },
+            { n: "NUR FATEHAH BINTI MOHD ALIF", c: "4 BESTARI (P)", h: "TEMENGGUNG", y: 4 },
+            { n: "NUR FATHIA BINTI MOHD FIRDAUS", c: "4 BIJAK (P)", h: "TEMENGGUNG", y: 4 },
+            { n: "NUR DAMIA QAISARA BINTI MUHAMMAD ASRI", c: "5 BESTARI (P)", h: "TEMENGGUNG", y: 5 },
+            { n: "ANIS NUR FARISYA BINTI KHAIRUL NIZAM", c: "5 BIJAK (P)", h: "TEMENGGUNG", y: 5 },
+            { n: "NUR SYAFIRA BATRISYA BINTI MOHD IZWAN", c: "5 BIJAK (P)", h: "TEMENGGUNG", y: 5 },
+            { n: "NIA DIANDRA SAFIEYA BINTI MD SAMSARIZAN", c: "6 BESTARI (P)", h: "TEMENGGUNG", y: 6 },
+            { n: "NUR AMNI INSYIRAH BINTI MOHD ALIF", c: "6 BESTARI (P)", h: "TEMENGGUNG", y: 6 },
+            { n: "AYDUHA HUWAIDA BINTI NUAR SHAIPUL", c: "6 BIJAK (P)", h: "TEMENGGUNG", y: 6 },
+            { n: "LILY DELISHA AISY BINTI MOHD FAIZAL", c: "6 BIJAK (P)", h: "TEMENGGUNG", y: 6 },
+            { n: "NUR ZAHRA SYAFIYA BINTI MOHD IZWAN", c: "6 BIJAK (P)", h: "TEMENGGUNG", y: 6 },
+            { n: "SITI NUR ZAFEERAH BINTI MAHDZIR", c: "6 BIJAK (P)", h: "TEMENGGUNG", y: 6 },
+            
+            // SYAHBANDAR - TAHAP 1
+            { n: "AHMAD ISKANDAR ANAQI BIN MUHAMAD FAIZAL", c: "1 BESTARI (L)", h: "SYAHBANDAR", y: 1 },
+            { n: "MUAZ ZIKRI BIN ZAIWAWI", c: "1 BESTARI (L)", h: "SYAHBANDAR", y: 1 },
+            { n: "MUHAMMAD WAZEIN AL FATEH BIN MOHD RIZAL", c: "1 BESTARI (L)", h: "SYAHBANDAR", y: 1 },
+            { n: "ARYAN HAZIQ BIN MOHD AZRI", c: "1 BIJAK (L)", h: "SYAHBANDAR", y: 1 },
+            { n: "KHAIRUL AMZAR BIN MOHD KHAIRUL AZHAR", c: "1 BIJAK (L)", h: "SYAHBANDAR", y: 1 },
+            { n: "MUHAMMAD AQIL FIRASH BIN SHAMSHUL", c: "1 BIJAK (L)", h: "SYAHBANDAR", y: 1 },
+            { n: "MUHAMAD NOOR ZAIDAN BIN MOHD ZULHAIMI", c: "2 BESTARI (L)", h: "SYAHBANDAR", y: 2 },
+            { n: "MUHAMMAD AALI IERFAN BIN ROSHIDI SHAARI", c: "2 BESTARI (L)", h: "SYAHBANDAR", y: 2 },
+            { n: "MUHAMMAD AKID ARYAN BIN ROSAZNISHAM", c: "2 BESTARI (L)", h: "SYAHBANDAR", y: 2 },
+            { n: "MUHAMMAD AQIL YUSUF BIN MOHAMAD ZAMANI", c: "2 BESTARI (L)", h: "SYAHBANDAR", y: 2 },
+            { n: "MUHAMAD ADRIAN MIKAEL BIN MOHD NASRUL", c: "2 BIJAK (L)", h: "SYAHBANDAR", y: 2 },
+            { n: "MUHAMAD AQIL DANISH BIN FAZIL", c: "2 BIJAK (L)", h: "SYAHBANDAR", y: 2 },
+            { n: "MUHAMMAD AL-HAFEEZ BIN MOHD LUKMAN", c: "2 BIJAK (L)", h: "SYAHBANDAR", y: 2 },
+            { n: "MUHAMMAD AMMAR ZAQUAN BIN MOHD RIZAN", c: "2 BIJAK (L)", h: "SYAHBANDAR", y: 2 },
+            { n: "MOHAMAD AZRIEL AKIF BIN MOHAMAD AZLI", c: "3 BESTARI (L)", h: "SYAHBANDAR", y: 3 },
+            { n: "NAUFAL UBAIDILLAH BIN MOHAMAD AZRIN", c: "3 BESTARI (L)", h: "SYAHBANDAR", y: 3 },
+            { n: "TALHAH UBAIDILLAH BIN MOHAMAD AZRIN", c: "3 BESTARI (L)", h: "SYAHBANDAR", y: 3 },
+            { n: "MUHAMMAD AMMAR UWAIS BIN MOHD RUSLAN", c: "3 BIJAK (L)", h: "SYAHBANDAR", y: 3 },
+            { n: "MUHAMMAD FARISH RAYQAL BIN MOHD FAUZI", c: "3 BIJAK (L)", h: "SYAHBANDAR", y: 3 },
+            { n: "MUHAMMAD RAYYAN NAFIS BIN MOHD NAZRIN", c: "3 BIJAK (L)", h: "SYAHBANDAR", y: 3 },
+            { n: "DHIYA AYUNI BINTI DHIYAUDDIN AZRI EJIM", c: "1 BESTARI (P)", h: "SYAHBANDAR", y: 1 },
+            { n: "NUR AYRA DAYANA BINTI MARKHAIRIL AZMAN", c: "1 BESTARI (P)", h: "SYAHBANDAR", y: 1 },
+            { n: "NUR INAS SOLEHAH BINTI SUSA JALIL SOLIHIN", c: "1 BESTARI (P)", h: "SYAHBANDAR", y: 1 },
+            { n: "NAZMIA INSYIRAH BINTI MOHD NAZIR", c: "1 BIJAK (P)", h: "SYAHBANDAR", y: 1 },
+            { n: "NUR AIREEN QAISARA BINTI MOHAMAD REDZUAN", c: "1 BIJAK (P)", h: "SYAHBANDAR", y: 1 },
+            { n: "NUR NIA ZALESYA BINTI MUHAMAD HAFIDZUL", c: "1 BIJAK (P)", h: "SYAHBANDAR", y: 1 },
+            { n: "NUR AISYAH DHANIYAH BINTI MUHAMMAD FUZIR", c: "2 BESTARI (P)", h: "SYAHBANDAR", y: 2 },
+            { n: "NUR RAISHA INARA BINTI MOHAMAD FAISAL", c: "2 BESTARI (P)", h: "SYAHBANDAR", y: 2 },
+            { n: "ANNIRA TASNIM BINTI NUAR SHAIPUL", c: "2 BIJAK (P)", h: "SYAHBANDAR", y: 2 },
+            { n: "NUR AISYAH BINTI MOHD NORDIN", c: "2 BIJAK (P)", h: "SYAHBANDAR", y: 2 },
+            { n: "NUR AQEELA IRDINA BINTI MOHD FADZLI", c: "3 BESTARI (P)", h: "SYAHBANDAR", y: 3 },
+            { n: "NUR HANI ANNISA BINTI GHAIROSAZMIZAM", c: "3 BESTARI (P)", h: "SYAHBANDAR", y: 3 },
+            { n: "RANIA ZULAIKHA BINTI SHAHRUNNIZAM", c: "3 BESTARI (P)", h: "SYAHBANDAR", y: 3 },
+            { n: "ALANA ALYSHA BINTI MOHD FAIZAL", c: "3 BIJAK (P)", h: "SYAHBANDAR", y: 3 },
+            { n: "NUR A'INA YASIRAH BINTI YUSRI", c: "3 BIJAK (P)", h: "SYAHBANDAR", y: 3 },
+            { n: "NUR FITRAH HANAA BINTI AZIMI", c: "3 BIJAK (P)", h: "SYAHBANDAR", y: 3 },
+            // SYAHBANDAR - TAHAP 2
+            { n: "DHIYA RIZQI BIN DHIYAUDDIN AZRI EJIM", c: "4 BESTARI (L)", h: "SYAHBANDAR", y: 4 },
+            { n: "MUHAMMAD ZIKIRRULLAH BIN ZAINORIZAM", c: "4 BESTARI (L)", h: "SYAHBANDAR", y: 4 },
+            { n: "AMMAR ASHRAF BIN NUAR SHAIPUL", c: "4 BIJAK (L)", h: "SYAHBANDAR", y: 4 },
+            { n: "MUHAMMAD ADAM BIN AIZRIAN", c: "4 BIJAK (L)", h: "SYAHBANDAR", y: 4 },
+            { n: "MUHAMMAD NUR FARIS HAKEM BIN MOHD FARID", c: "4 BIJAK (L)", h: "SYAHBANDAR", y: 4 },
+            { n: "MUHAMMAD RAYYAN NAUFAL BIN MOHD NAZRIN", c: "4 BIJAK (L)", h: "SYAHBANDAR", y: 4 },
+            { n: "AFFAN HADIF BIN HASRUL NIZAM", c: "5 BESTARI (L)", h: "SYAHBANDAR", y: 5 },
+            { n: "MUHAMAD ARIF NAUFAL BIN MOHD ZAMBERI", c: "5 BESTARI (L)", h: "SYAHBANDAR", y: 5 },
+            { n: "MUHAMMAD NAFEES BIN NIK EFENDI", c: "5 BESTARI (L)", h: "SYAHBANDAR", y: 5 },
+            { n: "WAFY MUQRI BIN AZMI", c: "5 BESTARI (L)", h: "SYAHBANDAR", y: 5 },
+            { n: "MUHAMMAD AMMAR ELMAN BIN MUHAMMAD HAFIZ", c: "5 BIJAK (L)", h: "SYAHBANDAR", y: 5 },
+            { n: "MUHAMMAD ARISH RIFQI BIN MOHD HERMAN", c: "5 BIJAK (L)", h: "SYAHBANDAR", y: 5 },
+            { n: "MUHAMMAD HAMIZAN BIN YUSOF", c: "5 BIJAK (L)", h: "SYAHBANDAR", y: 5 },
+            { n: "AHMAD AMMAR ZULFAN BIN AHMAD ZULKHOIRY", c: "6 BESTARI (L)", h: "SYAHBANDAR", y: 6 },
+            { n: "MUHAMMAD AMMAR WAFIY BIN MOHD NAZIR", c: "6 BESTARI (L)", h: "SYAHBANDAR", y: 6 },
+            { n: "MUHAMMAD SYAWAL MIFZAL BIN SHAHRULNIZAM", c: "6 BESTARI (L)", h: "SYAHBANDAR", y: 6 },
+            { n: "MUHAMAD KHALISH RAYYAN BIN MUHAMAD KHUSAIRI", c: "6 BIJAK (L)", h: "SYAHBANDAR", y: 6 },
+            { n: "MUHAMMAD AKIF NAUFAL BIN MUHAMAD RIZAL", c: "6 BIJAK (L)", h: "SYAHBANDAR", y: 6 },
+            { n: "MUHAMMAD FARISH FAIZAL BIN ABDUL MUIZ", c: "6 BIJAK (L)", h: "SYAHBANDAR", y: 6 },
+            { n: "MUHAMMAD HADEEF ZAFRI KHALISH BIN ABDULLAH SH.", c: "6 BIJAK (L)", h: "SYAHBANDAR", y: 6 },
+            { n: "ANNUR FALISYA KHAYLA BINTI AHMAD FIRDUS", c: "4 BESTARI (P)", h: "SYAHBANDAR", y: 4 },
+            { n: "FAIRUZ SOFEA BINTI FAIZRUL NIZAM", c: "4 BESTARI (P)", h: "SYAHBANDAR", y: 4 },
+            { n: "NAJYA SAFIYA BINTI MOHD AZRI", c: "4 BESTARI (P)", h: "SYAHBANDAR", y: 4 },
+            { n: "NUR AIRIS ARISSA BINTI SHAMSHUL", c: "4 BESTARI (P)", h: "SYAHBANDAR", y: 4 },
+            { n: "ALISHA IZZARA BINTI NORSHAMSIDAR", c: "4 BIJAK (P)", h: "SYAHBANDAR", y: 4 },
+            { n: "ARISSA NUR SOFIA BINTI ABDULLAH SANI", c: "5 BESTARI (P)", h: "SYAHBANDAR", y: 5 },
+            { n: "NUR HIDAYATUSSAKINAH BINTI NASRUDDIN", c: "5 BESTARI (P)", h: "SYAHBANDAR", y: 5 },
+            { n: "SITI NUR SAFAWATI BINTI MUHAMAD NAJIB", c: "5 BESTARI (P)", h: "SYAHBANDAR", y: 5 },
+            { n: "NUR ADRA AISHAH BINTI MUHAMMAD FADZIL", c: "5 BIJAK (P)", h: "SYAHBANDAR", y: 5 },
+            { n: "NUR ALYA FARZANA BINTI ABDUL MALIK", c: "5 BIJAK (P)", h: "SYAHBANDAR", y: 5 },
+            { n: "NUR ZARA NADIA BINTI RIDUWAN", c: "5 BIJAK (P)", h: "SYAHBANDAR", y: 5 },
+            { n: "NUR ANIS NAJWA BINTI MUHAMMAD RIZAL", c: "6 BESTARI (P)", h: "SYAHBANDAR", y: 6 },
+            { n: "NURNAJLA SOFEA BINTI SUSA JALIL SOLIHIN", c: "6 BESTARI (P)", h: "SYAHBANDAR", y: 6 },
+            { n: "NUR AFRINA SYAZWANI BINTI MOHAMMAD MASRI", c: "6 BIJAK (P)", h: "SYAHBANDAR", y: 6 },
+            { n: "SUCI HANA BINTI SHAIFUL SHUAIDI", c: "6 BIJAK (P)", h: "SYAHBANDAR", y: 6 },
+
+            // LAKSAMANA - TAHAP 1
+            { n: "MUHAMMAD AQIEFF FIRASH BIN MOHD FADLY", c: "1 BESTARI (L)", h: "LAKSAMANA", y: 1 },
+            { n: "MUHAMMAD SYAFIQ BIN MUHAMAD FUAD", c: "1 BESTARI (L)", h: "LAKSAMANA", y: 1 },
+            { n: "PUTERA MIKHAIL BIN ABDUL FATTAH", c: "1 BESTARI (L)", h: "LAKSAMANA", y: 1 },
+            { n: "MUHAMMAD AARIZ MUAZ BIN SHAIRUL IZIAD", c: "1 BIJAK (L)", h: "LAKSAMANA", y: 1 },
+            { n: "MUHAMMAD ARISH AFIF BIN MOHD HERMAN", c: "1 BIJAK (L)", h: "LAKSAMANA", y: 1 },
+            { n: "MUHAMMAD FATEH BIN AHMAD FAUHAT", c: "1 BIJAK (L)", h: "LAKSAMANA", y: 1 },
+            { n: "MUHAMMAD IZZ RAYYAN BIN KHAIRULAMIRIN", c: "1 BIJAK (L)", h: "LAKSAMANA", y: 1 },
+            { n: "FEZRUL SAIF BIN FAIZRUL NIZAM", c: "2 BESTARI (L)", h: "LAKSAMANA", y: 2 },
+            { n: "HARRAZ MIKAIL BIN BUDIMAN", c: "2 BESTARI (L)", h: "LAKSAMANA", y: 2 },
+            { n: "MOHAMMAD AREEZ AMSYAR BIN MOHD AKMAL", c: "2 BESTARI (L)", h: "LAKSAMANA", y: 2 },
+            { n: "MUHAMMAD KHAIROL ARYEAN BIN MOHD KHAIROL ANUAR", c: "2 BESTARI (L)", h: "LAKSAMANA", y: 2 },
+            { n: "MUHAMMAD NAFIS SHAHRAN BIN SHAHRIL ANUAR", c: "2 BESTARI (L)", h: "LAKSAMANA", y: 2 },
+            { n: "MUHAMMAD NUR IMAN ZAFRI BIN ZAINORIZAM", c: "2 BESTARI (L)", h: "LAKSAMANA", y: 2 },
+            { n: "MUHAMMAD RIFQI UKAIL BIN ROKIEPERO", c: "2 BESTARI (L)", h: "LAKSAMANA", y: 2 },
+            { n: "MOHAMMAD DANIAL DAYYAN BIN ABDULLAH", c: "2 BIJAK (L)", h: "LAKSAMANA", y: 2 },
+            { n: "MIFZAL HAIKAL BIN MAD HUSSIN", c: "3 BESTARI (L)", h: "LAKSAMANA", y: 3 },
+            { n: "MUHAMMAD HARAZ MIQAIL BIN MOHD SHAHROL AMIR", c: "3 BIJAK (L)", h: "LAKSAMANA", y: 3 },
+            { n: "MUHAMMAD ZULFIQAR AIMAN BIN MUHAMMAD ZULHISYAM", c: "3 BIJAK (L)", h: "LAKSAMANA", y: 3 },
+            { n: "NUR DHIA AQEELA BINTI MUHD SYAHRIL", c: "1 BESTARI (P)", h: "LAKSAMANA", y: 1 },
+            { n: "NUR SYAZANA MADIHA BINTI SHAHRULNIZAM", c: "1 BESTARI (P)", h: "LAKSAMANA", y: 1 },
+            { n: "NUR TIARA SOFEA BINTI OSMAN", c: "1 BIJAK (P)", h: "LAKSAMANA", y: 1 },
+            { n: "PUTERI AFRINA QAISARA BINTI ABDULLAH", c: "1 BIJAK (P)", h: "LAKSAMANA", y: 1 },
+            { n: "QASEH NUR ELLYANI BINTI ABDUL MUIZ", c: "1 BIJAK (P)", h: "LAKSAMANA", y: 1 },
+            { n: "NUR ADRA SYAHANNA BINTI MUHAMMAD SYARAFI", c: "2 BESTARI (P)", h: "LAKSAMANA", y: 2 },
+            { n: "NUR AFYA SYAHANNA BINTI MUHAMMAD SYARAFI", c: "2 BESTARI (P)", h: "LAKSAMANA", y: 2 },
+            { n: "NUR ZARA ADRIANA BINTI ABDUL RAHMAN", c: "2 BESTARI (P)", h: "LAKSAMANA", y: 2 },
+            { n: "NURUL HANAN HUMAIRA BINTI MOHD LOKMAN", c: "2 BESTARI (P)", h: "LAKSAMANA", y: 2 },
+            { n: "AYRA ARISSA BINTI AZWANDI", c: "3 BESTARI (P)", h: "LAKSAMANA", y: 3 },
+            { n: "LILY HANA BINTI ABDUL RAHMAN", c: "3 BESTARI (P)", h: "LAKSAMANA", y: 3 },
+            { n: "NUR ANISAH NABIHAH BINTI MUHAMAD RIZAL", c: "3 BESTARI (P)", h: "LAKSAMANA", y: 3 },
+            { n: "NUR ALYAA SOFEA BINTI RASSIDI", c: "3 BIJAK (P)", h: "LAKSAMANA", y: 3 },
+            { n: "NUR FITHRAH HUMAIRA BINTI MOHD SHAIFUL AFFENDI", c: "3 BIJAK (P)", h: "LAKSAMANA", y: 3 },
+            { n: "NUR JANNAH BINTI MOHD BALKIS", c: "3 BIJAK (P)", h: "LAKSAMANA", y: 3 },
+            { n: "NUR ZULAIKHA FARISHA BINTI MOHD FAIZAL", c: "3 BIJAK (P)", h: "LAKSAMANA", y: 3 },
+            // LAKSAMANA - TAHAP 2
+            { n: "MUHAMMAD ARYAN BIN ABDULLAH", c: "4 BESTARI (L)", h: "LAKSAMANA", y: 4 },
+            { n: "UQAIL HANAFI BIN ABDUL FATTAH", c: "4 BESTARI (L)", h: "LAKSAMANA", y: 4 },
+            { n: "FATHUL FAWWAZ BIN MOHD KHAIRULNIZAM", c: "4 BIJAK (L)", h: "LAKSAMANA", y: 4 },
+            { n: "HARRAZ IMAN BIN MOHAMMAD HASRUL NIZAM", c: "4 BIJAK (L)", h: "LAKSAMANA", y: 4 },
+            { n: "HARRAZ NUFAEL BIN OTHMAN", c: "4 BIJAK (L)", h: "LAKSAMANA", y: 4 },
+            { n: "IMAN QALISH BIN MOHD TAMIMI NABIL FIKRI", c: "4 BIJAK (L)", h: "LAKSAMANA", y: 4 },
+            { n: "MUHAMMAD AMIN BIN MUHAMMAD", c: "4 BIJAK (L)", h: "LAKSAMANA", y: 4 },
+            { n: "MUHAMMAD AZIQ IRSHAD BIN ABDUL AZIZ", c: "5 BESTARI (L)", h: "LAKSAMANA", y: 5 },
+            { n: "MUHAMMAD AFIF FAWWAZ BIN MOHAMMAD FAUZI", c: "5 BIJAK (L)", h: "LAKSAMANA", y: 5 },
+            { n: "MUHAMMAD AMMAR RAYYAN BIN ABDULLAH", c: "5 BIJAK (L)", h: "LAKSAMANA", y: 5 },
+            { n: "MUHAMMAD KHAIRULLAH BIN KHAIRUL IZWAN", c: "5 BIJAK (L)", h: "LAKSAMANA", y: 5 },
+            { n: "MUHAMMAD RAYYAN MUAZ BIN MOHAMED SHAFIE", c: "5 BIJAK (L)", h: "LAKSAMANA", y: 5 },
+            { n: "MIFZAL HAIDAR BIN MAD HUSSIN", c: "6 BESTARI (L)", h: "LAKSAMANA", y: 6 },
+            { n: "MUHAMMAD 'IZZ ZAYYAN BIN MOHD SHAFIE", c: "6 BESTARI (L)", h: "LAKSAMANA", y: 6 },
+            { n: "MUHAMMAD IMAN AQEEF BIN MOHD ROZLAN", c: "6 BESTARI (L)", h: "LAKSAMANA", y: 6 },
+            { n: "SHAHFIRAZ ISKANDAR BIN MOHD AMER", c: "6 BESTARI (L)", h: "LAKSAMANA", y: 6 },
+            { n: "MUHAMMAD ADAM KIFLI BIN ABDULLAH", c: "6 BIJAK (L)", h: "LAKSAMANA", y: 6 },
+            { n: "MUHAMMAD ALIF HAIKAL BIN RASHIDAN", c: "6 BIJAK (L)", h: "LAKSAMANA", y: 6 },
+            { n: "MUHAMMAD FIRAS NAUFAL BIN MOHD NASIR", c: "6 BIJAK (L)", h: "LAKSAMANA", y: 6 },
+            { n: "NUR ALIA AQILAH BINTI FAIZAL AZIZI", c: "4 BESTARI (P)", h: "LAKSAMANA", y: 4 },
+            { n: "WAN CHEMPAKA ARAANIEA MEGAT MOHD ROHAIZAN", c: "4 BESTARI (P)", h: "LAKSAMANA", y: 4 },
+            { n: "FATIN INSYIRAH BINTI MOHD FUAT", c: "4 BIJAK (P)", h: "LAKSAMANA", y: 4 },
+            { n: "PUTERI DAMIA RAMADHINA BINTI RODZI", c: "4 BIJAK (P)", h: "LAKSAMANA", y: 4 },
+            { n: "ADWA HUSNA BINTI MUHD ZAIRUL RIDZUAN", c: "5 BESTARI (P)", h: "LAKSAMANA", y: 5 },
+            { n: "NUR AINUL BATRISYA BINTI MOHD LUKMAN", c: "5 BESTARI (P)", h: "LAKSAMANA", y: 5 },
+            { n: "NUR ALYSSA IZZARA BINTI MOHD NIZAM", c: "5 BESTARI (P)", h: "LAKSAMANA", y: 5 },
+            { n: "NUR ZARIFF SYAUQINA BINTI MOHD ZAIFUL SHAHRIN", c: "5 BESTARI (P)", h: "LAKSAMANA", y: 5 },
+            { n: "SITI ZARA ARISSA BINTI MUHAMAD KHAIRIE", c: "5 BESTARI (P)", h: "LAKSAMANA", y: 5 },
+            { n: "NUR QAIREEN AMNI BINTI MOHAMAD AZRIN", c: "5 BIJAK (P)", h: "LAKSAMANA", y: 5 },
+            { n: "AMANDA FEEZARA BINTI MUHAMAD FAIZAL", c: "6 BESTARI (P)", h: "LAKSAMANA", y: 6 },
+            { n: "NUR AYRA NAFISSA BINTI ABDUL AZIM", c: "6 BESTARI (P)", h: "LAKSAMANA", y: 6 },
+            { n: "NUR DALILI QISTINA BINTI MOHD LAWI", c: "6 BESTARI (P)", h: "LAKSAMANA", y: 6 },
+            { n: "NURUL SYIFAA BINTI FENDY", c: "6 BESTARI (P)", h: "LAKSAMANA", y: 6 },
+            { n: "NUR ATIKAH UMAIRAH BINTI MOHD ADELI", c: "6 BIJAK (P)", h: "LAKSAMANA", y: 6 },
+
+            // BENDAHARA - TAHAP 1
+            { n: "AARIZ DANIEL ZAFRIL BIN ABU SUNAI", c: "1 BESTARI (L)", h: "BENDAHARA", y: 1 },
+            { n: "HADIF ISSA BIN MOHAMMAD HASRUL NIZAM", c: "1 BESTARI (L)", h: "BENDAHARA", y: 1 },
+            { n: "MUHAMMAD FAEQ AQID BIN MOHD YUSRI", c: "1 BESTARI (L)", h: "BENDAHARA", y: 1 },
+            { n: "IMAN THAQIF BIN MOHD TAMIMI NABIL FIKRI", c: "1 BIJAK (L)", h: "BENDAHARA", y: 1 },
+            { n: "MUHAMMAD ADAM RIZQY BIN MOHAMMAD RUSDI", c: "1 BIJAK (L)", h: "BENDAHARA", y: 1 },
+            { n: "AATHIF MIRZA BIN MOHD MUHAIMIN", c: "2 BESTARI (L)", h: "BENDAHARA", y: 2 },
+            { n: "AIDEED NAQIF BIN ZULKEFLI", c: "2 BESTARI (L)", h: "BENDAHARA", y: 2 },
+            { n: "ALIFF IRSYAD BIN MOHD NIZAM", c: "2 BIJAK (L)", h: "BENDAHARA", y: 2 },
+            { n: "ANIQ KHALISH BIN SAYUTI", c: "2 BIJAK (L)", h: "BENDAHARA", y: 2 },
+            { n: "MUHAMMAD ARASH MIRZA BIN MD SAMSARIZAN", c: "2 BIJAK (L)", h: "BENDAHARA", y: 2 },
+            { n: "MUHAMMAD BADRUL HAKIM BIN BAKHTIAR", c: "2 BIJAK (L)", h: "BENDAHARA", y: 2 },
+            { n: "MUHAMMAD DANISH ADHA BIN MUHAMAD KHAIRIE", c: "2 BIJAK (L)", h: "BENDAHARA", y: 2 },
+            { n: "MUHAMMAD DANISH AFEEF BIN MOHD SAIFUL", c: "2 BIJAK (L)", h: "BENDAHARA", y: 2 },
+            { n: "MUHAMMAD SHAQIL BIN MUHAMMAD SHAHRIL", c: "2 BIJAK (L)", h: "BENDAHARA", y: 2 },
+            { n: "AMZAR DARWISY BIN ABDUL RAZAK", c: "3 BESTARI (L)", h: "BENDAHARA", y: 3 },
+            { n: "MUHAMMAD AQIL HAFIY BIN ABU HASAN", c: "3 BESTARI (L)", h: "BENDAHARA", y: 3 },
+            { n: "MUHAMMAD RIZQIN HAZIQ BIN RASHIDY", c: "3 BESTARI (L)", h: "BENDAHARA", y: 3 },
+            { n: "MOHAMAD AKIEFF NAUFAL BIN MOHAMAD FITRI", c: "3 BIJAK (L)", h: "BENDAHARA", y: 3 },
+            { n: "MUHAMMAD FAUZAN BIN MOHD FARUQI", c: "3 BIJAK (L)", h: "BENDAHARA", y: 3 },
+            { n: "AIRA INSYIRAH BINTI NORSHAMSIDAR", c: "1 BESTARI (P)", h: "BENDAHARA", y: 1 },
+            { n: "EMBUN ADRA MARISSA BINTI MOHD ZUKI", c: "1 BESTARI (P)", h: "BENDAHARA", y: 1 },
+            { n: "NUR AINATUL MARDIYAH BINTI ISMAIL", c: "1 BESTARI (P)", h: "BENDAHARA", y: 1 },
+            { n: "NUR HAYFA BINTI RIZUN", c: "1 BESTARI (P)", h: "BENDAHARA", y: 1 },
+            { n: "NAURA AFEEYA BINTI MOHD HARRIS", c: "1 BIJAK (P)", h: "BENDAHARA", y: 1 },
+            { n: "NUR AFRINA DELISHA BINTI AMIZULKHEZER", c: "1 BIJAK (P)", h: "BENDAHARA", y: 1 },
+            { n: "NOR FATHIA BINTI MOHD FAZRUL", c: "2 BESTARI (P)", h: "BENDAHARA", y: 2 },
+            { n: "NURIN FARWIZAH ALFANISA BINTI MOHAMMAD FAUZI", c: "2 BESTARI (P)", h: "BENDAHARA", y: 2 },
+            { n: "NURYN KHAYLA BINTI MOHD NURIL ISMAR", c: "2 BESTARI (P)", h: "BENDAHARA", y: 2 },
+            { n: "SITI MARYAM EMELIN HANI BINTI MEH", c: "2 BESTARI (P)", h: "BENDAHARA", y: 2 },
+            { n: "NIK AAFIYAH NAFEESA BINTI NIK AZMAN", c: "2 BIJAK (P)", h: "BENDAHARA", y: 2 },
+            { n: "AMANDA SAFIYYA BINTI MOHD AZRI", c: "3 BESTARI (P)", h: "BENDAHARA", y: 3 },
+            { n: "AQILAH UMAIRAH BINTI MOHAMAD HAFIZ", c: "3 BESTARI (P)", h: "BENDAHARA", y: 3 },
+            { n: "NUR AKIFA NAIRA BINTI MOHD AMAR", c: "3 BESTARI (P)", h: "BENDAHARA", y: 3 },
+            { n: "NUR ERINKA DARWISYAH BINTI ABDULLAH", c: "3 BESTARI (P)", h: "BENDAHARA", y: 3 },
+            { n: "NUR SYIFA MEDINA BINTI ABDUL RAHIM", c: "3 BESTARI (P)", h: "BENDAHARA", y: 3 },
+            { n: "NURSHAFINA BINTI MUHAMAD TOEF", c: "3 BESTARI (P)", h: "BENDAHARA", y: 3 },
+            { n: "SHARIFAH NUR ZULAIKHA BINTI SYED MUHAMAD ZAKRY", c: "3 BESTARI (P)", h: "BENDAHARA", y: 3 },
+            // BENDAHARA - TAHAP 2
+            { n: "MUHAMMAD ALIF NADZHAN BIN MOHD NADZREE", c: "4 BESTARI (L)", h: "BENDAHARA", y: 4 },
+            { n: "MUHAMMAD FARIS RAYYAN BIN MOHAMAD FAISAL", c: "4 BESTARI (L)", h: "BENDAHARA", y: 4 },
+            { n: "MUHAMMAD KHALISH AQIB BIN MOHD YUSRI", c: "4 BESTARI (L)", h: "BENDAHARA", y: 4 },
+            { n: "MUHAMMAD AKID FIRASH MUHAMMAD AMSYAR", c: "4 BIJAK (L)", h: "BENDAHARA", y: 4 },
+            { n: "MUHAMMAD AKIL SAZWAN BIN ROSMAINI", c: "4 BIJAK (L)", h: "BENDAHARA", y: 4 },
+            { n: "MUHAMMAD ZHARIF BIN MOHD ZARUL HUZAIMIE", c: "4 BIJAK (L)", h: "BENDAHARA", y: 4 },
+            { n: "FIRAS ARYAN BIN AHMAD FAUHAT", c: "5 BESTARI (L)", h: "BENDAHARA", y: 5 },
+            { n: "MUHAMMAD DHAIFAN RIFQI BIN FADZIL", c: "5 BESTARI (L)", h: "BENDAHARA", y: 5 },
+            { n: "MUHAMMAD KHALISH THAQIF BIN MOHD NURIL ISMAR", c: "5 BESTARI (L)", h: "BENDAHARA", y: 5 },
+            { n: "MUHAMMAD RAIQARL DARWISH BIN MOHD ZUKI", c: "5 BESTARI (L)", h: "BENDAHARA", y: 5 },
+            { n: "MUHAMMAD WAFIY IRHAM BIN MOHD RIZAL", c: "5 BESTARI (L)", h: "BENDAHARA", y: 5 },
+            { n: "ZARIF IRSYAD BIN ZARIL NAZRI", c: "5 BESTARI (L)", h: "BENDAHARA", y: 5 },
+            { n: "MIRZA EYZAREEL IZZWANDY BIN MASRI", c: "5 BIJAK (L)", h: "BENDAHARA", y: 5 },
+            { n: "MUHAMMAD AFIF AMSYAR BIN NORAZLAN", c: "5 BIJAK (L)", h: "BENDAHARA", y: 5 },
+            { n: "MUHAMMAD AFIQ DANIAL BIN MARKHAIRIL AZMAN", c: "5 BIJAK (L)", h: "BENDAHARA", y: 5 },
+            { n: "MUHAMMAD AMMAR RAYYAN BIN MOHD LATIF", c: "5 BIJAK (L)", h: "BENDAHARA", y: 5 },
+            { n: "IMAN QAIS BIN MOHD TAMIMI NABIL FIKRI", c: "6 BESTARI (L)", h: "BENDAHARA", y: 6 },
+            { n: "MUHAMMAD AFFIS RIZKY BIN MHD ZAMRI", c: "6 BIJAK (L)", h: "BENDAHARA", y: 6 },
+            { n: "MUHAMMAD AQIL MUHAIMIN BIN MOHD ASZUWARDIE", c: "6 BIJAK (L)", h: "BENDAHARA", y: 6 },
+            { n: "MUHAMMAD LUQMAN HAKIM BIN SUZALI", c: "6 BIJAK (L)", h: "BENDAHARA", y: 6 },
+            { n: "NUR AMRINA ROSYADA BINTI MOHD REDHA", c: "4 BESTARI (P)", h: "BENDAHARA", y: 4 },
+            { n: "NUR DAMIA BINTI MOHD HIZANI", c: "4 BESTARI (P)", h: "BENDAHARA", y: 4 },
+            { n: "NUR DINI HUSNINA BINTI MOHD SYHAUKHI", c: "4 BESTARI (P)", h: "BENDAHARA", y: 4 },
+            { n: "NUR AISY SYIFAA BINTI ABDUL FATTAH", c: "4 BIJAK (P)", h: "BENDAHARA", y: 4 },
+            { n: "AFRA DHIA ZAHRA BINTI AHMAD ZULKHOIRY", c: "5 BESTARI (P)", h: "BENDAHARA", y: 5 },
+            { n: "HANNAN SOFIYYAH BINTI MOHD AZUAN", c: "5 BESTARI (P)", h: "BENDAHARA", y: 5 },
+            { n: "NUR AQILAH HAFIYA BINTI MUHAMMAD FUZIR", c: "5 BESTARI (P)", h: "BENDAHARA", y: 5 },
+            { n: "NURUL AINA NABILAH BINTI MOHD HIDAYAT", c: "5 BESTARI (P)", h: "BENDAHARA", y: 5 },
+            { n: "AIMY ARISSA BINTI AZWANDI", c: "5 BIJAK (P)", h: "BENDAHARA", y: 5 },
+            { n: "NUR ALIYA FARHANA BINTI MOHD SHAHRIL", c: "5 BIJAK (P)", h: "BENDAHARA", y: 5 },
+            { n: "NUR TASHINA ZALIKHA BINTI MOHD TARMIZI", c: "5 BIJAK (P)", h: "BENDAHARA", y: 5 },
+            { n: "IWANA BATRISYIA BINTI SHAIFUL IZWAN", c: "6 BESTARI (P)", h: "BENDAHARA", y: 6 },
+            { n: "NUR DAMIA KAISARA BINTI RAHMADI", c: "6 BESTARI (P)", h: "BENDAHARA", y: 6 },
+            { n: "MYA SAFFIYA BINTI MOHD SHAHROL AMIR", c: "6 BIJAK (P)", h: "BENDAHARA", y: 6 },
+            { n: "NUR MAISARA ALISA BINTI MOHD BALKIS", c: "6 BIJAK (P)", h: "BENDAHARA", y: 6 }
+        ];
+
+        function showNotification(msg, type = 'info') {
+            const toast = document.getElementById('toast');
+            const icon = document.getElementById('toast-icon');
+            document.getElementById('toast-msg').innerText = msg;
+            
+            toast.className = `fixed top-5 right-5 transform transition-all duration-300 z-50 rounded-lg p-4 text-white font-medium shadow-lg flex items-center gap-2`;
+            if(type === 'success') { toast.classList.add('bg-green-600'); icon.setAttribute('data-lucide', 'check-circle'); }
+            else if(type === 'error') { toast.classList.add('bg-red-600'); icon.setAttribute('data-lucide', 'alert-circle'); }
+            else { toast.classList.add('bg-blue-600'); icon.setAttribute('data-lucide', 'info'); }
+            
+            lucide.createIcons();
+            toast.classList.remove('translate-x-full', 'opacity-0');
+            
+            setTimeout(() => {
+                toast.classList.add('translate-x-full', 'opacity-0');
+            }, 3000);
+        }
+
+        const eventsMap = {
+            '100m': '100 Meter',
+            'lompat_jauh': 'Lompat Jauh',
+            'lontar_peluru': 'Lontar Peluru'
+        };
+
+        document.getElementById('load-form-btn').addEventListener('click', () => {
+            currentEvent = document.getElementById('event-selector').value;
+            currentHouse = document.getElementById('house-selector').value;
+            
+            if(!currentEvent || !currentHouse) {
+                showNotification("Sila pilih Acara dan Rumah Sukan.", "error");
+                return;
+            }
+            
+            // Filter Data Logic
+            let filteredStudents = rawStudentData.filter(s => {
+                if(s.h !== currentHouse) return false;
+                if(currentEvent !== '100m' && s.y < 3) return false;
                 return true;
             });
-        }
 
-        function renderRegistrationForm() {
-            document.getElementById('main-content').innerHTML = `
-                <div class="bg-white rounded-2xl shadow-lg border border-indigo-200 overflow-hidden fade-in pb-10">
-                    <div class="bg-indigo-600 px-6 py-4 border-b border-indigo-700 flex justify-between"><h2 class="font-bold text-lg text-white flex gap-2"><i data-lucide="users" class="w-5 h-5"></i> Pendaftaran Atlet</h2><button onclick="changeView('home')" class="text-indigo-100"><i data-lucide="arrow-left" class="w-5 h-5"></i></button></div>
-                    <form id="athlete-reg-form" class="p-6 space-y-6">
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                            <div><label class="block text-sm mb-1">Rumah Sukan</label><select id="r-house" onchange="generateAthleteInputs()" class="w-full border rounded-lg p-2.5 bg-slate-50">${generateOptions(Object.values(HOUSES).map(h=>h.name), '-- Pilih Rumah --')}</select></div>
-                            <div><label class="block text-sm mb-1">Kategori</label><select id="r-category" onchange="generateAthleteInputs()" class="w-full border rounded-lg p-2.5 bg-slate-50">${generateOptions(CATEGORIES, '-- Pilih Kategori --')}</select></div>
-                            <div><label class="block text-sm mb-1">Acara</label><select id="r-event" onchange="generateAthleteInputs()" class="w-full border rounded-lg p-2.5 bg-slate-50">${generateOptions(EVENTS, '-- Pilih Acara --')}</select></div>
-                        </div>
-                        <datalist id="athletes-datalist"></datalist>
-                        <div id="athletes-container" class="space-y-3 pt-4 border-t hidden">
-                            <h3 class="text-sm font-bold text-indigo-700 uppercase">Senarai Nama Atlet</h3>
-                            <div id="dynamic-inputs" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
-                        </div>
-                        <button type="submit" id="btn-submit-reg" class="w-full bg-indigo-600 text-white font-bold py-3.5 rounded-xl hidden"><i data-lucide="save" class="w-5 h-5 inline"></i> Simpan Pendaftaran</button>
-                    </form>
-                </div>`;
-        }
-
-        window.generateAthleteInputs = function() {
-            const h = document.getElementById('r-house').value, c = document.getElementById('r-category').value, ev = document.getElementById('r-event').value;
-            if(!h || !c || !ev) return;
-            document.getElementById('athletes-datalist').innerHTML = getFilteredAthletes(h, c).map(a => `<option value="${a.name}">`).join('');
-            
-            const count = ev.includes('4x100M') ? 4 : ev.includes('Tarik Tali') ? 10 : ev.includes('Terompah Gergasi') ? 3 : 2;
-            document.getElementById('dynamic-inputs').innerHTML = Array.from({length:count}, (_,i) => `<div><label class="block text-xs mb-1">Atlet ${i+1}</label><input type="text" name="athlete-name[]" list="athletes-datalist" ${i<2&&count!==10?'required':''} class="w-full border rounded-lg p-2.5 uppercase" /></div>`).join('');
-            
-            document.getElementById('athletes-container').classList.remove('hidden');
-            document.getElementById('btn-submit-reg').classList.remove('hidden');
-            
-            document.getElementById('athlete-reg-form').onsubmit = async (e) => {
-                e.preventDefault();
-                const names = Array.from(document.querySelectorAll('input[name="athlete-name[]"]')).map(i=>i.value.trim().toUpperCase()).filter(n=>n);
-                if(!names.length) return showNotification("Sila isi sekurang-kurangnya 1 nama.", 'error');
-                const btn = document.getElementById('btn-submit-reg');
-                btn.innerHTML = 'Menyimpan...'; btn.disabled = true;
-                if (await window.appContext.addRegistrationData({ house:h, category:c, eventName:ev, athletes:names })) changeView('home');
-            };
-        }
-
-        function seededShuffle(array, seedStr) {
-            let seed = 0;
-            for(let i=0; i<seedStr.length; i++) seed += seedStr.charCodeAt(i);
-            let m = array.length, t, i;
-            let arr = [...array];
-            while (m) {
-                i = Math.floor(Math.abs(Math.sin(seed++)) * m--);
-                t = arr[m];
-                arr[m] = arr[i];
-                arr[i] = t;
+            if(filteredStudents.length === 0) {
+                showNotification("Tiada murid dijumpai untuk kriteria ini.", "error");
+                return;
             }
-            return arr;
+
+            renderTable(filteredStudents);
+            fetchExistingDraft();
+            
+            document.getElementById('form-container').classList.remove('hidden');
+            document.getElementById('form-title').innerText = `Borang Sukantara - ${eventsMap[currentEvent]} (${currentHouse})`;
+        });
+
+        function renderTable(students) {
+            const tbody = document.getElementById('students-tbody');
+            tbody.innerHTML = '';
+            localFormState = {};
+            
+            students.forEach((s, index) => {
+                localFormState[s.n] = { h: false, s: false, m: false };
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-blue-50/50 transition-colors";
+                tr.innerHTML = `
+                    <td class="p-3 border-b text-center text-sm">${index + 1}</td>
+                    <td class="p-3 border-b text-sm font-medium text-gray-800">${s.n}</td>
+                    <td class="p-3 border-b text-center text-sm text-gray-600">${s.c}</td>
+                    <td class="p-3 border-b text-center bg-blue-50/30">
+                        <input type="checkbox" class="sukantara-cb accent-blue-600" data-name="${s.n}" data-type="h">
+                    </td>
+                    <td class="p-3 border-b text-center bg-green-50/30">
+                        <input type="checkbox" class="sukantara-cb accent-green-600" data-name="${s.n}" data-type="s">
+                    </td>
+                    <td class="p-3 border-b text-center bg-yellow-50/30">
+                        <input type="checkbox" class="sukantara-cb accent-yellow-500" data-name="${s.n}" data-type="m">
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            document.querySelectorAll('.sukantara-cb').forEach(cb => {
+                cb.addEventListener('change', handleCheckboxChange);
+            });
         }
 
-        function renderRegistrationList() {
-            const regsData = window.appContext ? window.appContext.getRegistrations() : [];
+        function handleCheckboxChange(e) {
+            const name = e.target.getAttribute('data-name');
+            const type = e.target.getAttribute('data-type');
+            const checked = e.target.checked;
+            
+            if(type === 'm' && checked) {
+                document.querySelector(`input[data-name="${name}"][data-type="s"]`).checked = true;
+                document.querySelector(`input[data-name="${name}"][data-type="h"]`).checked = true;
+                localFormState[name] = { h: true, s: true, m: true };
+            } 
+            else if (type === 's' && checked) {
+                document.querySelector(`input[data-name="${name}"][data-type="h"]`).checked = true;
+                localFormState[name] = { ...localFormState[name], h: true, s: true };
+            }
+            else if (type === 'h' && !checked) {
+                 document.querySelector(`input[data-name="${name}"][data-type="s"]`).checked = false;
+                 document.querySelector(`input[data-name="${name}"][data-type="m"]`).checked = false;
+                 localFormState[name] = { h: false, s: false, m: false };
+            }
+            else {
+                localFormState[name][type] = checked;
+            }
+        }
 
-            const schema = [
-                { n: "50M", c: ["L Pra", "P Pra"], ct: 2 },
-                { n: "60M", c: ["L8","P8"], ct: 2 },
-                { n: "80M", c: ["L9","P9"], ct: 2 },
-                { n: "100M", c: ["L11","P11","L12","P12"], ct: 2 },
-                { n: "200M", c: ["L11","P11","L12","P12"], ct: 2 },
-                { n: "4x100M", c: ["Terbuka L", "Terbuka P"], ct: 4 },
-                { n: "Lompat Jauh", c: ["L9","P9","L11","P11","L12","P12"], ct: 2 },
-                { n: "Lompat Tinggi", c: ["L11","P11","L12","P12"], ct: 2 },
-                { n: "Lontar Peluru", c: ["L11","P11","L12","P12"], ct: 2 },
-                { n: "Sukaneka Tahap 1", c: ["Terbuka"], ct: 10 },
-                { n: "Tarik Tali (Sukaneka L)", c: ["Terbuka"], ct: 10 },
-                { n: "Terompah Gergasi (Sukaneka P)", c: ["Terbuka"], ct: 3 }
-            ];
+        async function fetchExistingDraft() {
+            const docId = `sukantara_${currentHouse}_${currentEvent}`;
+            let data = null;
 
-            let listHTML = schema.map(ev => ev.c.map(cat => {
-                const k = `${ev.n} - ${cat}`;
-                const regsForEvent = regsData.filter(r => r.eventName === ev.n && (r.category === cat || (r.category === 'Terbuka' && (cat === 'Terbuka L' || cat === 'Terbuka P'))));
-                
-                const isTeamEvent = ev.n.includes('4x100') || ev.n.includes('Sukaneka') || ev.n.includes('Tarik Tali') || ev.n.includes('Terompah');
-                const isBalapan = ['50M', '60M', '80M', '100M', '200M', '4x100M'].includes(ev.n);
-                const isPra = cat.includes('Pra');
-                
-                let typeLabel = isPra ? 'Sesi' : (isBalapan ? 'Lorong' : 'Giliran');
-                
-                let entries = [];
-                if (isTeamEvent) {
-                    regsForEvent.forEach(r => {
-                        const namesHtml = r.athletes.map(a => `<span class="block py-0.5">• ${a}</span>`).join('');
-                        entries.push({ name: namesHtml, house: r.house, houseData: HOUSES[getHouseKey(r.house)] });
-                    });
+            if (isFirebaseReady) {
+                try {
+                    const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'sukantara_entries', docId);
+                    const docSnap = await getDoc(docRef);
+                    if (docSnap.exists()) {
+                        data = docSnap.data();
+                    }
+                } catch(e) {
+                    console.warn("Gagal mengambil data Firestore:", e);
+                }
+            }
+
+            if (!data) {
+                const localData = getLocalSubmissions();
+                data = localData[docId];
+            }
+
+            if (data) {
+                const badge = document.getElementById('status-badge');
+                if (data.status === 'approved') {
+                    badge.innerText = 'Telah Disahkan';
+                    badge.className = 'px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-700 border border-green-200';
+                    document.getElementById('submit-btn').style.display = 'none';
+                    document.querySelectorAll('.sukantara-cb').forEach(cb => cb.disabled = true);
                 } else {
-                    regsForEvent.forEach(r => {
-                        r.athletes.forEach(a => {
-                            if(a) entries.push({ name: a, house: r.house, houseData: HOUSES[getHouseKey(r.house)] });
-                        });
-                    });
-                }
-                
-                entries.sort((a,b) => a.name.localeCompare(b.name));
-                entries = seededShuffle(entries, k);
-                
-                let rows = entries.map((e, i) => {
-                    let number = isPra ? '-' : (i + 1);
-                    let hColor = e.houseData ? e.houseData.color.split('-')[1] : 'slate';
-                    return `<tr class="border-b hover:bg-slate-50 transition-colors">
-                        <td class="p-3 font-black text-center text-lg text-slate-700">${number}</td>
-                        <td class="p-3 text-xs uppercase font-medium leading-relaxed">${e.name}</td>
-                        <td class="p-3 text-xs font-bold text-${hColor}-700">${e.house}</td>
-                    </tr>`;
-                }).join('');
-                
-                if(entries.length === 0) {
-                     rows = `<tr><td colspan="3" class="p-4 text-center text-slate-400 italic text-sm">Belum ada pendaftaran</td></tr>`;
+                    badge.innerText = 'Menunggu Pengesahan';
+                    badge.className = 'px-3 py-1 rounded-full text-sm font-medium bg-yellow-100 text-yellow-700 border border-yellow-200';
+                    document.getElementById('submit-btn').style.display = 'flex';
                 }
 
-                return `<div class="bg-white rounded-xl shadow-sm border print-break-inside-avoid mb-6 overflow-hidden">
-                    <div class="bg-indigo-50/50 p-4 border-b border-indigo-100">
-                        <h3 class="font-black text-indigo-900">${k}</h3>
-                    </div>
-                    <table class="w-full text-left border-collapse">
-                        <tr class="bg-slate-100/50 text-slate-500 text-[10px] uppercase tracking-wider">
-                            <th class="p-3 w-16 text-center">${typeLabel}</th>
-                            <th class="p-3">${isTeamEvent ? 'Senarai Atlet (Pasukan)' : 'Nama Atlet'}</th>
-                            <th class="p-3 w-40 sm:w-48">Rumah Sukan</th>
-                        </tr>
-                        ${rows}
-                    </table>
-                </div>`;
-            }).join('')).join('');
-
-            document.getElementById('main-content').innerHTML = `
-                <div class="space-y-6 fade-in pb-10" id="print-area">
-                    <div class="flex justify-between items-center print-hide">
-                        <h2 class="text-xl font-bold flex gap-2"><i data-lucide="clipboard-list" class="w-6 h-6 text-purple-600"></i> Semakan Pendaftaran</h2>
-                        <div class="flex gap-2">
-                            <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-lg text-sm flex items-center gap-2 transition"><i data-lucide="printer" class="w-4 h-4"></i> Cetak</button>
-                            <button onclick="changeView('home')" class="bg-white border hover:bg-slate-50 px-4 py-2 rounded-lg text-sm flex items-center gap-1 transition"><i data-lucide="arrow-left" class="w-4 h-4"></i> Utama</button>
-                        </div>
-                    </div>
-                    <div class="hidden print:block mb-6 text-center border-b pb-4">
-                        <h1 class="text-2xl font-black uppercase tracking-wide">Senarai Giliran & Lorong Atlet</h1>
-                        <p class="text-sm text-slate-500 mt-1">Kejohanan Olahraga Tahunan SK Laka Selatan</p>
-                    </div>
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-0">${listHTML}</div>
-                </div>`;
+                if (data.records) {
+                    for (let [name, states] of Object.entries(data.records)) {
+                        if (localFormState[name] !== undefined) {
+                            localFormState[name] = states;
+                            if (states.h && document.querySelector(`input[data-name="${name}"][data-type="h"]`)) 
+                                document.querySelector(`input[data-name="${name}"][data-type="h"]`).checked = true;
+                            if (states.s && document.querySelector(`input[data-name="${name}"][data-type="s"]`)) 
+                                document.querySelector(`input[data-name="${name}"][data-type="s"]`).checked = true;
+                            if (states.m && document.querySelector(`input[data-name="${name}"][data-type="m"]`)) 
+                                document.querySelector(`input[data-name="${name}"][data-type="m"]`).checked = true;
+                        }
+                    }
+                }
+            } else {
+                const badge = document.getElementById('status-badge');
+                badge.innerText = 'Belum Dihantar';
+                badge.className = 'px-3 py-1 rounded-full text-sm font-medium bg-gray-100 text-gray-600 border border-gray-200';
+                document.getElementById('submit-btn').style.display = 'flex';
+            }
         }
 
-        function renderSchedule() {
-            const isAdmin = window.appContext ? window.appContext.getIsAdmin() : false;
-            const html = (window.appContext ? window.appContext.getSchedule().sort((a,b) => a.order - b.order) : []).map(item => {
-                const s = item.status === 'ongoing' ? 'bg-green-50 border-green-400 glowing-green scale-[1.02] z-10' : item.status === 'completed' ? 'bg-slate-100 opacity-60 grayscale' : 'bg-white';
-                const ic = item.status === 'ongoing' ? 'activity text-green-600 animate-pulse' : item.status === 'completed' ? 'check-circle-2 text-slate-500' : 'clock text-slate-400';
-                return `
-                    <div class="relative p-5 rounded-2xl border shadow-sm transition-all ${s}">
-                        <div class="flex gap-4"><i data-lucide="${ic.split(' ')[0]}" class="w-6 h-6 ${ic.substring(ic.indexOf(' ')+1)}"></i>
-                            <div class="flex-1"><h4 class="font-bold uppercase ${item.status === 'completed' ? 'line-through decoration-slate-400' : ''}">${item.eventName}</h4>
-                                ${isAdmin ? `<div class="mt-3 pt-3 border-t flex gap-2 justify-end"><button onclick="window.appContext.updateScheduleStatus('${item.id}','pending')" class="text-[10px] px-2 py-1 bg-slate-200 rounded">Belum Mula</button><button onclick="window.appContext.updateScheduleStatus('${item.id}','ongoing')" class="text-[10px] px-2 py-1 bg-green-200 text-green-800 rounded font-bold">Sedang Berlangsung</button><button onclick="window.appContext.updateScheduleStatus('${item.id}','completed')" class="text-[10px] px-2 py-1 bg-slate-700 text-white rounded">Telah Selesai</button></div>` : ''}
-                            </div>
-                        </div>
-                    </div>`;
-            }).join('');
-
-            document.getElementById('main-content').innerHTML = `
-                <div class="space-y-6 fade-in pb-10">
-                    <div class="flex justify-between bg-teal-700 p-6 rounded-2xl shadow-md text-white">
-                        <div><h2 class="text-xl font-bold flex gap-2"><i data-lucide="calendar-clock" class="w-6 h-6"></i> Jadual Acara (Live)</h2></div>
-                        <button onclick="changeView('home')" class="bg-teal-800 px-4 py-2 rounded-lg text-sm flex gap-2"><i data-lucide="arrow-left" class="w-4 h-4"></i></button>
-                    </div>
-                    ${isAdmin ? `<div class="bg-amber-100 text-amber-800 p-3 rounded-lg text-xs font-bold flex gap-2 border"><i data-lucide="shield-alert" class="w-4 h-4"></i> Mod Admin Aktif</div>` : ''}
-                    <div class="space-y-4">${html}</div>
-                </div>`;
-        }
-
-        window.updateFormDatalist = () => document.getElementById('f-athletes-datalist').innerHTML = getFilteredAthletes(document.getElementById('f-athleteHouse').value, document.getElementById('f-category').value).map(a => `<option value="${a.name}">`).join('');
-        window.toggleRekodType = () => { const s = document.querySelector('input[name="rekod_type"]:checked').value === 'sukantara'; document.getElementById('form-acara').classList.toggle('hidden', s); document.getElementById('form-sukantara').classList.toggle('hidden', !s); };
-
-        function renderForm() {
-            document.getElementById('main-content').innerHTML = `
-                <div class="bg-white rounded-2xl shadow-lg border overflow-hidden fade-in">
-                    <div class="bg-emerald-600 px-6 py-4 flex justify-between"><h2 class="font-bold text-lg text-white">Borang Keputusan</h2><button onclick="changeView('home')" class="text-emerald-100"><i data-lucide="arrow-left" class="w-5 h-5"></i></button></div>
-                    <form id="record-form" class="p-6 space-y-6">
-                        <div class="border-b pb-4"><label class="block text-sm mb-1">Nama Hakim *</label><input type="text" id="f-teacherName" value="${localStorage.getItem('olahraga_teacherName')||''}" required class="w-full border rounded-lg p-2.5 uppercase" oninput="localStorage.setItem('olahraga_teacherName', this.value)"/></div>
-                        <div class="flex gap-6 mb-6 border-b pb-4 bg-slate-50 p-4 rounded-xl">
-                            <label class="flex gap-2 font-bold"><input type="radio" name="rekod_type" value="acara" checked onchange="toggleRekodType()" class="w-5 h-5"> Keputusan Acara</label>
-                            <label class="flex gap-2 font-bold"><input type="radio" name="rekod_type" value="sukantara" onchange="toggleRekodType()" class="w-5 h-5"> Markah Sukantara</label>
-                        </div>
-                        <div id="form-acara" class="space-y-6">
-                            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-                                <div><label class="block text-sm mb-1">Rumah Sukan</label><select id="f-athleteHouse" onchange="updateFormDatalist()" class="w-full border rounded-lg p-2.5">${generateOptions(Object.values(HOUSES).map(h=>h.name), '')}</select></div>
-                                <div><label class="block text-sm mb-1">Kategori</label><select id="f-category" onchange="updateFormDatalist()" class="w-full border rounded-lg p-2.5">${generateOptions(CATEGORIES, '')}</select></div>
-                                <div class="col-span-2"><label class="block text-sm mb-1">Acara *</label><select id="f-eventName-select" class="w-full border rounded-lg p-2.5">${generateOptions(EVENTS, '-- Pilih Acara --')}</select></div>
-                            </div>
-                            <datalist id="f-athletes-datalist"></datalist>
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div><label class="block text-sm mb-1">Nama Pemenang *</label><input type="text" id="f-athleteName" list="f-athletes-datalist" autocomplete="off" class="w-full border rounded-lg p-2.5 uppercase"/></div>
-                                <div><label class="block text-sm mb-1">Rekod Kemenangan</label><input type="text" id="f-record" placeholder="Cth: 12.34s / 4.5m" autocomplete="off" class="w-full border rounded-lg p-2.5 uppercase"/></div>
-                            </div>
-                            <div><label class="block text-sm mb-2">Pingat / Kedudukan</label><input type="hidden" id="f-medal" value="Johan"><div class="flex flex-wrap gap-2" id="medal-buttons"></div></div>
-                        </div>
-                        <div id="form-sukantara" class="hidden space-y-6 grid grid-cols-2 gap-4">
-                            <div><label class="block text-sm mb-1">Rumah Sukan</label><select id="s-athleteHouse" class="w-full border rounded-lg p-2.5">${generateOptions(Object.values(HOUSES).map(h=>h.name), '')}</select></div>
-                            <div><label class="block text-sm mb-1">Markah Sukantara *</label><input type="number" id="s-markah" class="w-full border rounded-lg p-2.5" /></div>
-                        </div>
-                        <div class="pt-4 border-t"><button type="submit" class="w-full bg-emerald-600 text-white font-bold py-3.5 rounded-xl flex justify-center gap-2"><i data-lucide="check-circle-2" class="w-5 h-5"></i> Simpan Rekod</button></div>
-                    </form>
-                </div>`;
-            renderMedalButtons('Johan'); updateFormDatalist();
-            document.getElementById('f-athleteHouse').value = HOUSES.Syahbandar.name;
-            document.getElementById('f-category').value = "L12";
-
-            document.getElementById('record-form').onsubmit = async (e) => {
-                e.preventDefault();
-                const isS = document.querySelector('input[name="rekod_type"]:checked').value === 'sukantara';
-                const rec = isS ? {
-                    type: 'sukantara', teacherName: document.getElementById('f-teacherName').value, athleteHouse: document.getElementById('s-athleteHouse').value,
-                    eventName: 'Sukantara', mataSukantara: parseInt(document.getElementById('s-markah').value)||0, athleteName: '-', category: '-', medal: '-', rekod: '-'
-                } : {
-                    type: 'acara', teacherName: document.getElementById('f-teacherName').value, athleteName: document.getElementById('f-athleteName').value,
-                    athleteHouse: document.getElementById('f-athleteHouse').value, category: document.getElementById('f-category').value,
-                    eventName: document.getElementById('f-eventName-select').value, medal: document.getElementById('f-medal').value,
-                    rekod: document.getElementById('f-record').value || '-',
-                    gender: document.getElementById('f-category').value.includes('P') ? 'Perempuan' : 'Lelaki', age: document.getElementById('f-category').value.replace(/\D/g,'') || 12 
-                };
-                if((isS && !rec.mataSukantara) || (!isS && (!rec.eventName || !rec.athleteName))) return showNotification("Lengkapkan borang.", "error");
-                
-                const btn = e.target.querySelector('button[type="submit"]'); btn.innerHTML = 'Menyimpan...'; btn.disabled = true;
-                if(await window.appContext.addRecordData(rec)) changeView('home');
-                else { btn.innerHTML = 'Simpan Rekod'; btn.disabled = false; }
+        document.getElementById('submit-btn').addEventListener('click', async () => {
+            const btn = document.getElementById('submit-btn');
+            btn.innerHTML = `<div class="loader w-4 h-4 border-2 border-white border-t-transparent"></div> Menghantar...`;
+            
+            const docId = `sukantara_${currentHouse}_${currentEvent}`;
+            const payload = {
+                house: currentHouse,
+                eventName: currentEvent,
+                status: 'pending',
+                timestamp: Date.now(),
+                records: localFormState
             };
+
+            let savedToFirestore = false;
+            if (isFirebaseReady) {
+                try {
+                    const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'sukantara_entries', docId);
+                    await setDoc(docRef, payload);
+                    savedToFirestore = true;
+                } catch(e) {
+                    console.warn("Gagal simpan ke Firestore, menyimpan secara tempatan:", e);
+                }
+            }
+
+            saveLocalSubmission(docId, payload);
+            allSubmissions[docId] = payload;
+
+            showNotification(savedToFirestore ? "Berjaya dihantar untuk pengesahan admin!" : "Disimpan secara tempatan (Mod Luar Talian).", "success");
+            fetchExistingDraft();
+
+            btn.innerHTML = `<i data-lucide="send" class="w-4 h-4"></i> Hantar Untuk Pengesahan`;
+            lucide.createIcons();
+        });
+
+        function setupRealtimeListeners() {
+            if (!isFirebaseReady) {
+                allSubmissions = getLocalSubmissions();
+                if (currentRole === 'admin') renderAdminView();
+                return;
+            }
+
+            try {
+                const ref = collection(db, 'artifacts', appId, 'public', 'data', 'sukantara_entries');
+                onSnapshot(ref, (snap) => {
+                    const remoteData = {};
+                    snap.docs.forEach(d => {
+                        remoteData[d.id] = d.data();
+                    });
+                    allSubmissions = { ...getLocalSubmissions(), ...remoteData };
+                    if (currentRole === 'admin') renderAdminView();
+                }, (error) => {
+                    console.warn("Snapshot error (menggunakan data LocalStorage):", error);
+                    allSubmissions = getLocalSubmissions();
+                    if (currentRole === 'admin') renderAdminView();
+                });
+            } catch(e) {
+                console.warn("Realtime listener failed, using LocalStorage fallback.");
+                allSubmissions = getLocalSubmissions();
+                if (currentRole === 'admin') renderAdminView();
+            }
         }
 
-        window.renderMedalButtons = (sel) => {
-            document.getElementById('f-medal').value = sel;
-            document.getElementById('medal-buttons').innerHTML = ['Johan', 'Naib Johan', 'Ketiga', 'Keempat', 'Kelima'].map(m => {
-                const ac = sel === m;
-                const c = ac ? (m==='Johan'?'bg-yellow-400':m==='Naib Johan'?'bg-slate-300':m==='Ketiga'?'bg-orange-400':m==='Keempat'?'bg-emerald-100':'bg-indigo-200') + ' shadow-md scale-105' : 'bg-white text-slate-500 hover:bg-slate-50';
-                return `<button type="button" onclick="renderMedalButtons('${m}')" class="flex-1 min-w-[70px] rounded-xl font-bold text-xs py-3 transition-all border ${c}">${m}</button>`;
-            }).join('');
+        document.getElementById('role-selector').addEventListener('change', (e) => {
+            currentRole = e.target.value;
+            if(currentRole === 'admin') {
+                document.getElementById('guru-view').classList.add('hidden');
+                document.getElementById('admin-view').classList.remove('hidden');
+                renderAdminView();
+            } else {
+                document.getElementById('guru-view').classList.remove('hidden');
+                document.getElementById('admin-view').classList.add('hidden');
+            }
+        });
+
+        function renderAdminView() {
+            const container = document.getElementById('pending-approvals-container');
+            container.innerHTML = '';
+
+            let leaderboard = {
+                'TEMENGGUNG': { h: 0, s: 0, m: 0 },
+                'SYAHBANDAR': { h: 0, s: 0, m: 0 },
+                'LAKSAMANA': { h: 0, s: 0, m: 0 },
+                'BENDAHARA': { h: 0, s: 0, m: 0 }
+            };
+
+            let studentGlobalStats = {};
+            rawStudentData.forEach(s => {
+                studentGlobalStats[s.n] = { house: s.h, h_events: 0, s_events: 0, m_events: 0 };
+            });
+
+            let hasPending = false;
+
+            for (let [docId, sub] of Object.entries(allSubmissions)) {
+                if (!sub || !sub.records) continue;
+
+                if (sub.status === 'pending') {
+                    hasPending = true;
+                    const card = document.createElement('div');
+                    card.className = "p-4 border rounded-lg bg-gray-50 flex justify-between items-center";
+                    card.innerHTML = `
+                        <div>
+                            <div class="font-bold text-gray-800">${eventsMap[sub.eventName] || sub.eventName} (${sub.house})</div>
+                            <div class="text-xs text-gray-500">${new Date(sub.timestamp || Date.now()).toLocaleString('ms-MY')}</div>
+                        </div>
+                        <button onclick="approveRecord('${docId}')" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-1.5 px-3 rounded transition-colors flex items-center gap-1">
+                            <i data-lucide="check" class="w-3.5 h-3.5"></i> Sahkan
+                        </button>
+                    `;
+                    container.appendChild(card);
+                }
+
+                if (sub.status === 'approved') {
+                    for (let [sName, state] of Object.entries(sub.records)) {
+                        if (studentGlobalStats[sName]) {
+                            if (state.h) studentGlobalStats[sName].h_events++;
+                            if (state.s) studentGlobalStats[sName].s_events++;
+                            if (state.m) studentGlobalStats[sName].m_events++;
+                        }
+                    }
+                }
+            }
+
+            if (!hasPending) {
+                container.innerHTML = '<div class="text-gray-500 italic text-sm py-2 col-span-2">Tiada data menunggu pengesahan.</div>';
+            }
+
+            // Calculate exact leaderboard points
+            for (let [sName, stats] of Object.entries(studentGlobalStats)) {
+                let pointsH = stats.h_events > 0 ? 1 : 0; // Max 1 point presence overall
+                let pointsS = stats.s_events;
+                let pointsM = stats.m_events;
+
+                let h = stats.house;
+                if (leaderboard[h]) {
+                    leaderboard[h].h += pointsH;
+                    leaderboard[h].s += pointsS;
+                    leaderboard[h].m += pointsM;
+                }
+            }
+
+            // Render Leaderboard Table
+            const lBody = document.getElementById('leaderboard-body');
+            lBody.innerHTML = '';
+
+            const sortedHouses = Object.keys(leaderboard).sort((a, b) => {
+                let totalA = leaderboard[a].h + leaderboard[a].s + leaderboard[a].m;
+                let totalB = leaderboard[b].h + leaderboard[b].s + leaderboard[b].m;
+                return totalB - totalA;
+            });
+
+            sortedHouses.forEach(h => {
+                let tr = document.createElement('tr');
+                let st = leaderboard[h];
+                let tb = st.h + st.s + st.m;
+
+                let houseColor = 'text-gray-800';
+                if (h === 'TEMENGGUNG') houseColor = 'text-green-700 bg-green-50/50';
+                if (h === 'SYAHBANDAR') houseColor = 'text-red-700 bg-red-50/50';
+                if (h === 'LAKSAMANA') houseColor = 'text-blue-700 bg-blue-50/50';
+                if (h === 'BENDAHARA') houseColor = 'text-yellow-700 bg-yellow-50/50';
+
+                tr.className = `border-b ${houseColor}`;
+                tr.innerHTML = `
+                    <td class="p-3 font-bold">${h}</td>
+                    <td class="p-3 text-center">${st.h}</td>
+                    <td class="p-3 text-center">${st.s}</td>
+                    <td class="p-3 text-center font-medium">${st.m}</td>
+                    <td class="p-3 text-center font-bold text-lg">${tb}</td>
+                `;
+                lBody.appendChild(tr);
+            });
+
+            lucide.createIcons();
+        }
+
+        window.approveRecord = async (docId) => {
+            let approvedOnline = false;
+            if (isFirebaseReady) {
+                try {
+                    const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'sukantara_entries', docId);
+                    await setDoc(docRef, { status: 'approved' }, { merge: true });
+                    approvedOnline = true;
+                } catch(e) {
+                    console.warn("Gagal mengemaskini Firestore, mengemaskini secara tempatan:", e);
+                }
+            }
+
+            saveLocalSubmission(docId, { status: 'approved' });
+            if (allSubmissions[docId]) {
+                allSubmissions[docId].status = 'approved';
+            }
+            renderAdminView();
+            showNotification(approvedOnline ? "Rekod disahkan!" : "Disahkan secara tempatan (Mod Luar Talian).", "success");
         };
 
-        function renderAdminLogin() {
-            document.getElementById('main-content').innerHTML = `
-                <div class="max-w-md mx-auto bg-white rounded-2xl shadow-lg border mt-10 fade-in">
-                    <div class="bg-slate-800 px-6 py-4 flex justify-between"><h2 class="font-bold text-white flex gap-2"><i data-lucide="shield-alert" class="w-5 h-5"></i> Admin</h2><button onclick="changeView('home')" class="text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button></div>
-                    <div class="p-6 space-y-4"><input type="password" id="admin-pass" class="w-full border rounded-lg p-2.5" placeholder="Katalaluan..." /><button onclick="if(['admin123','sukan34'].includes(document.getElementById('admin-pass').value)){window.appContext.setAdmin(true);changeView('admin_dashboard');showNotification('Berjaya','success');}else{showNotification('Salah','error');}" class="w-full bg-slate-800 text-white font-bold py-2.5 rounded-lg">Log Masuk</button></div>
-                </div>`;
-        }
-
-        function renderAdminDashboard() {
-            if (window.appContext && !window.appContext.getIsAdmin()) return changeView('admin_login');
-            const recs = window.appContext ? window.appContext.getRecords() : [];
-            const regs = window.appContext ? window.appContext.getRegistrations() : [];
-            
-            const rowsRecs = [...recs].sort((a,b) => b.timestamp - a.timestamp).map(r => `
-                <tr class="border-b"><td class="p-3 text-sm uppercase">${r.athleteName} <br><span class="text-xs text-slate-400">${r.athleteHouse}</span></td>
-                <td class="p-3 text-sm">${r.eventName} <br><span class="text-xs font-bold">${r.category}</span></td><td class="p-3 font-bold">${r.medal}</td>
-                <td class="p-3 text-center"><button onclick="window.appContext.deleteRecordData('${r.id}')" class="text-red-500 hover:bg-red-50 p-2 rounded-lg" title="Padam Rekod"><i data-lucide="trash-2" class="w-4 h-4"></i></button></td></tr>`).join('');
-                
-            const rowsRegs = [...regs].sort((a,b) => b.timestamp - a.timestamp).map(r => `
-                <tr class="border-b"><td class="p-3 text-sm uppercase font-bold text-slate-700">${r.house}</td>
-                <td class="p-3 text-sm">${r.eventName} <span class="text-xs font-bold bg-slate-200 px-1 rounded">${r.category}</span></td>
-                <td class="p-3 text-xs uppercase">${(r.athletes||[]).join(', ')}</td>
-                <td class="p-3 text-center"><button onclick="window.appContext.deleteRegistrationData('${r.id}')" class="text-red-500 hover:bg-red-50 p-2 rounded-lg" title="Padam Pendaftaran"><i data-lucide="trash-2" class="w-4 h-4"></i></button></td></tr>`).join('');
-
-            document.getElementById('main-content').innerHTML = `
-                <div class="space-y-6 fade-in pb-10">
-                    <div class="bg-slate-800 p-6 rounded-2xl flex justify-between items-center shadow-md">
-                        <h2 class="font-bold text-white flex items-center gap-2"><i data-lucide="shield-alert" class="w-6 h-6"></i> Panel Admin</h2>
-                        <button onclick="changeView('home')" class="text-slate-200 bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded-lg text-sm flex gap-1"><i data-lucide="arrow-left" class="w-4 h-4"></i> Utama</button>
-                    </div>
-                    
-                    <div class="bg-white rounded-2xl shadow-sm border overflow-hidden">
-                        <div class="p-4 bg-emerald-50 border-b border-emerald-100 flex justify-between items-center text-sm">
-                            <span class="font-bold text-emerald-800"><i data-lucide="database" class="w-4 h-4 inline"></i> Keputusan Acara (${recs.length})</span>
-                            <button onclick="window.appContext.deleteAllRecordsData()" class="text-xs bg-red-100 text-red-700 hover:bg-red-200 font-bold px-3 py-2 rounded-lg">Padam Semua</button>
-                        </div>
-                        <div class="overflow-x-auto"><table class="w-full text-left min-w-[600px]"><tr class="bg-slate-50 text-slate-500 text-xs uppercase"><th class="p-4">Atlet/Rumah</th><th class="p-4">Acara/Kategori</th><th class="p-4">Pingat</th><th class="p-4 text-center">Tindakan</th></tr>${rowsRecs || '<tr><td colspan="4" class="p-4 text-center text-slate-400">Tiada data</td></tr>'}</table></div>
-                    </div>
-
-                    <div class="bg-white rounded-2xl shadow-sm border overflow-hidden">
-                        <div class="p-4 bg-indigo-50 border-b border-indigo-100 flex justify-between items-center text-sm">
-                            <span class="font-bold text-indigo-800"><i data-lucide="users" class="w-4 h-4 inline"></i> Pendaftaran Atlet (${regs.length})</span>
-                            <button onclick="window.appContext.deleteAllRegistrationsData()" class="text-xs bg-red-100 text-red-700 hover:bg-red-200 font-bold px-3 py-2 rounded-lg">Padam Semua</button>
-                        </div>
-                        <div class="overflow-x-auto"><table class="w-full text-left min-w-[600px]"><tr class="bg-slate-50 text-slate-500 text-xs uppercase"><th class="p-4">Rumah</th><th class="p-4">Acara/Kategori</th><th class="p-4">Nama Atlet</th><th class="p-4 text-center">Tindakan</th></tr>${rowsRegs || '<tr><td colspan="4" class="p-4 text-center text-slate-400">Tiada data</td></tr>'}</table></div>
-                    </div>
-                    
-                    <div class="bg-white rounded-2xl shadow-sm border p-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                        <div>
-                            <h3 class="font-bold text-slate-800 flex gap-2"><i data-lucide="calendar-clock" class="w-5 h-5 text-teal-600"></i> Pengurusan Jadual</h3>
-                            <p class="text-xs text-slate-500 mt-1">Reset jadual untuk menukar format kepada acara satu per satu mengikut kategori (L8, P8, L11, dsb).</p>
-                        </div>
-                        <button onclick="window.appContext.resetScheduleData()" class="text-xs bg-teal-100 text-teal-700 hover:bg-teal-200 font-bold px-4 py-2 rounded-lg whitespace-nowrap">Reset Format Jadual</button>
-                    </div>
-                </div>`;
-        }
-
-        function getIndividualAwards() {
-            const ath = {};
-            (window.appContext ? window.appContext.getRecords() : []).forEach(r => {
-                if(r.type === 'sukantara' || /4x|Sukaneka|Tarik Tali|Terompah Gergasi/.test(r.eventName)) return;
-                
-                let year = 0;
-                const student = window.allStudents.find(s => s.name === r.athleteName);
-                if (student) {
-                    year = student.year;
-                } else {
-                    if (r.category.includes('12')) year = 6;
-                    else if (r.category.includes('11')) year = 5;
-                    else if (r.category.includes('9')) year = 3;
-                    else if (r.category.includes('8')) year = 2;
-                }
-
-                const k = r.athleteName;
-                if (!ath[k]) ath[k] = { name: r.athleteName, house: r.athleteHouse, gender: r.gender, year: year, emas: 0, perak: 0, gangsa: 0, total: 0 };
-                const m = MEDAL_MAP[r.medal];
-                if (m && m !== 'keempat') { ath[k][m]++; ath[k].total += MEDAL_PTS[m]; }
-            });
-            
-            const allAthletes = Object.values(ath).sort((a,b) => b.emas!==a.emas ? b.emas-a.emas : (b.perak!==a.perak ? b.perak-a.perak : b.gangsa-a.gangsa));
-            
-            const males = allAthletes.filter(a => a.gender === 'Lelaki');
-            const females = allAthletes.filter(a => a.gender === 'Perempuan');
-
-            const olahragawanList = males.filter(a => a.year === 5 || a.year === 6);
-            const olahragawatiList = females.filter(a => a.year === 5 || a.year === 6);
-
-            const topOlahragawan = olahragawanList.length > 0 ? olahragawanList[0] : null;
-            const topOlahragawati = olahragawatiList.length > 0 ? olahragawatiList[0] : null;
-
-            const harapanLList = males.filter(a => (a.year === 3 || a.year === 4 || a.year === 5) && a.name !== (topOlahragawan ? topOlahragawan.name : ''));
-            const harapanPList = females.filter(a => (a.year === 3 || a.year === 4 || a.year === 5) && a.name !== (topOlahragawati ? topOlahragawati.name : ''));
-
-            const topHarapanL = harapanLList.length > 0 ? harapanLList[0] : null;
-            const topHarapanP = harapanPList.length > 0 ? harapanPList[0] : null;
-
-            return {
-                olahragawan: topOlahragawan,
-                olahragawati: topOlahragawati,
-                harapanL: topHarapanL,
-                harapanP: topHarapanP,
-                olahragawanList,
-                olahragawatiList,
-                harapanLList,
-                harapanPList
-            };
-        }
-
-        function renderRanking() {
-            const awards = getIndividualAwards();
-            const genTbl = (d, t, i, c) => `
-                <div class="bg-white rounded-2xl shadow-sm border mb-6"><div class="bg-${c}-50 p-4 border-b flex gap-2"><i data-lucide="${i}" class="w-5 h-5 text-${c}-600"></i><h3 class="font-bold text-${c}-900 text-sm md:text-base">${t}</h3></div>
-                <div class="overflow-x-auto"><table class="w-full text-left min-w-[400px]"><tr class="bg-slate-50 text-slate-500 text-xs uppercase"><th class="p-3 text-center w-10">Bilangan</th><th class="p-3">Atlet</th><th class="p-3 text-center w-16">Emas</th><th class="p-3 text-center w-16">Perak</th><th class="p-3 text-center w-16">Gangsa</th></tr>
-                ${d.length?d.map((a,idx)=>`<tr class="border-b"><td class="p-3 text-center font-bold">${idx+1}</td><td class="p-3"><div class="font-bold text-sm uppercase">${a.name}</div><div class="text-xs text-slate-500">${a.house}</div></td><td class="p-3 text-center font-bold text-yellow-600">${a.emas}</td><td class="p-3 text-center font-bold">${a.perak}</td><td class="p-3 text-center font-bold text-orange-500">${a.gangsa}</td></tr>`).join(''):`<tr><td colspan="5" class="p-6 text-center text-slate-400 text-sm">Tiada rekod.</td></tr>`}</table></div></div>`;
-
-            document.getElementById('main-content').innerHTML = `
-                <div class="space-y-4 fade-in pb-10">
-                    <div class="flex justify-between bg-white p-4 rounded-xl border"><h2 class="font-bold text-lg flex gap-2"><i data-lucide="list-ordered" class="w-5 h-5 text-blue-600"></i> Ranking Individu</h2><button onclick="changeView('home')" class="bg-slate-100 px-3 py-1.5 rounded-lg text-sm flex gap-1"><i data-lucide="arrow-left" class="w-4 h-4"></i> Utama</button></div>
-                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                        <div>${genTbl(awards.olahragawanList.slice(0,5), 'Olahragawan (Tahun 5 & 6)', 'user', 'blue')}</div>
-                        <div>${genTbl(awards.olahragawatiList.slice(0,5), 'Olahragawati (Tahun 5 & 6)', 'user', 'pink')}</div>
-                        <div>${genTbl(awards.harapanLList.slice(0,5), 'Olahragawan Harapan (Tahun 3, 4, 5)', 'star', 'indigo')}</div>
-                        <div>${genTbl(awards.harapanPList.slice(0,5), 'Olahragawati Harapan (Tahun 3, 4, 5)', 'star', 'fuchsia')}</div>
-                    </div>
-                </div>`;
-        }
-
-        function renderRecords() {
-            const recs = window.appContext ? window.appContext.getRecords() : [];
-            
-            const medalOrder = { 'Johan': 1, 'Emas': 1, 'Naib Johan': 2, 'Perak': 2, 'Ketiga': 3, 'Gangsa': 3, 'Keempat': 4, 'Kelima': 5 };
-            
-            const rows = recs.length ? [...recs].sort((a, b) => {
-                if (a.eventName !== b.eventName) return (a.eventName || '').localeCompare(b.eventName || '');
-                if (a.category !== b.category) return (a.category || '').localeCompare(b.category || '');
-                const medalA = a.type === 'sukantara' ? 99 : (medalOrder[a.medal] || 100);
-                const medalB = b.type === 'sukantara' ? 99 : (medalOrder[b.medal] || 100);
-                return medalA - medalB;
-            }).map((r, idx) => {
-                return `
-                <tr class="border-b hover:bg-slate-50 transition-colors text-sm">
-                    <td class="p-3 text-center">${idx + 1}</td>
-                    <td class="p-3 font-bold">${r.eventName} <br><span class="text-xs bg-slate-200 px-1.5 py-0.5 rounded text-slate-600 mt-1 inline-block">${r.category}</span></td>
-                    <td class="p-3 font-semibold">${r.type === 'sukantara' ? 'Sukan Tara' : r.medal}</td>
-                    <td class="p-3 text-xs font-bold uppercase ${r.athleteHouse.includes('Merah') ? 'text-red-600' : r.athleteHouse.includes('Biru') ? 'text-blue-600' : r.athleteHouse.includes('Kuning') ? 'text-yellow-600' : 'text-emerald-600'}">${r.athleteHouse}</td>
-                    <td class="p-3 font-medium uppercase text-xs">${r.type === 'sukantara' ? '+'+r.mataSukantara+' Mata' : r.athleteName}</td>
-                    <td class="p-3 font-bold text-indigo-700">${r.rekod || '-'}</td>
-                    <td class="p-3 text-[10px] text-slate-500 uppercase">${r.teacherName || '-'}</td>
-                </tr>`;
-            }).join('') : '<tr><td colspan="7" class="text-center text-slate-500 py-10 bg-white">Tiada rekod.</td></tr>';
-
-            document.getElementById('main-content').innerHTML = `
-                <div class="space-y-4 fade-in pb-10" id="print-area">
-                    <div class="flex justify-between items-center bg-white p-4 rounded-xl border print-hide">
-                        <h2 class="font-bold text-lg flex gap-2"><i data-lucide="list" class="w-5 h-5 text-emerald-600"></i> Rekod Penuh Keputusan</h2>
-                        <div class="flex gap-2">
-                            <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-lg text-sm flex items-center gap-2 transition shadow-sm"><i data-lucide="printer" class="w-4 h-4"></i> Cetak</button>
-                            <button onclick="changeView('home')" class="bg-slate-100 hover:bg-slate-200 px-4 py-2 rounded-lg text-sm flex items-center gap-1"><i data-lucide="arrow-left" class="w-4 h-4"></i> Utama</button>
-                        </div>
-                    </div>
-                    
-                    <div class="hidden print:block mb-6 text-center border-b pb-4">
-                        <h1 class="text-2xl font-black uppercase tracking-wide">Senarai Penuh Keputusan Rasmi & Rekod</h1>
-                        <p class="text-sm text-slate-500 mt-1">Kejohanan Olahraga Tahunan SK Laka Selatan</p>
-                    </div>
-
-                    <div class="bg-white rounded-xl shadow-sm border overflow-hidden print-break-inside-avoid">
-                        <div class="overflow-x-auto">
-                            <table class="w-full text-left min-w-[900px] border-collapse">
-                                <tr class="bg-emerald-50 text-emerald-900 text-xs uppercase tracking-wider border-b">
-                                    <th class="p-3 text-center w-12">Bil</th>
-                                    <th class="p-3 w-48">Acara & Kategori</th>
-                                    <th class="p-3 w-32">Kedudukan</th>
-                                    <th class="p-3 w-40">Rumah Sukan</th>
-                                    <th class="p-3">Nama Pemenang / Pasukan</th>
-                                    <th class="p-3 w-32">Rekod M/J</th>
-                                    <th class="p-3 w-32">Hakim</th>
-                                </tr>
-                                ${rows}
-                            </table>
-                        </div>
-                    </div>
-                </div>`;
-        }
-
-        function renderFinalResults() {
-            const rows = calculatePoints().map((h, i) => `
-                <tr class="border-b ${i===0?'bg-yellow-50/50':''}"><td class="p-4 flex items-center gap-3"><div class="w-8 h-8 rounded-full ${h.color} flex items-center justify-center text-white font-bold">${i+1}</div><span class="font-bold uppercase">${h.key}</span></td>
-                <td class="p-4 text-center font-bold text-slate-600">${h.emas}</td><td class="p-4 text-center font-bold text-slate-600">${h.perak}</td><td class="p-4 text-center font-bold text-slate-600">${h.gangsa}</td><td class="p-4 text-center font-bold text-blue-600 bg-blue-50/30">+${h.sukantara}</td><td class="p-4 text-center font-black text-lg bg-slate-50">${h.mata}</td></tr>
-            `).join('');
-
-            const awards = getIndividualAwards();
-            
-            const renderAwardCard = (title, ath, icon, bgGradient, borderCol, textCol) => {
-                if (!ath) {
-                    return `
-                        <div class="bg-white rounded-2xl p-5 border ${borderCol} shadow-sm flex flex-col justify-between">
-                            <div class="flex items-center gap-3 mb-3">
-                                <div class="${bgGradient} text-white p-2 rounded-xl shadow-sm"><i data-lucide="${icon}" class="w-5 h-5"></i></div>
-                                <h4 class="font-black text-xs sm:text-sm uppercase text-slate-700 tracking-wide">${title}</h4>
-                            </div>
-                            <div class="text-slate-400 italic text-xs py-4 text-center">Belum ada pemenang</div>
-                        </div>`;
-                }
-                return `
-                    <div class="bg-white rounded-2xl p-5 border ${borderCol} shadow-sm flex flex-col justify-between relative overflow-hidden">
-                        <div class="flex items-center gap-3 mb-3">
-                            <div class="${bgGradient} text-white p-2.5 rounded-xl shadow-sm"><i data-lucide="${icon}" class="w-5 h-5"></i></div>
-                            <h4 class="font-black text-xs sm:text-sm uppercase ${textCol} tracking-wide">${title}</h4>
-                        </div>
-                        <div class="my-1">
-                            <h3 class="font-black text-sm sm:text-base text-slate-800 uppercase leading-snug">${ath.name}</h3>
-                            <p class="text-xs font-bold text-slate-500 mt-1">${ath.house}</p>
-                        </div>
-                        <div class="flex gap-2 text-[11px] font-bold mt-3 pt-3 border-t border-slate-100">
-                            <span class="bg-yellow-100 text-yellow-800 px-2 py-0.5 rounded">${ath.emas} Emas</span>
-                            <span class="bg-slate-100 text-slate-700 px-2 py-0.5 rounded">${ath.perak} Perak</span>
-                            <span class="bg-orange-100 text-orange-800 px-2 py-0.5 rounded">${ath.gangsa} Gangsa</span>
-                        </div>
-                    </div>`;
-            };
-
-            const awardsHTML = `
-                <div class="bg-white rounded-2xl shadow-sm border overflow-hidden">
-                    <div class="bg-gradient-to-r from-amber-500 to-orange-500 p-4 text-white flex items-center justify-between">
-                        <h3 class="font-bold text-base flex items-center gap-2"><i data-lucide="crown" class="w-5 h-5 text-yellow-200"></i> Anugerah Olahragawan & Olahragawati</h3>
-                        <button onclick="changeView('ranking')" class="text-xs bg-white/20 hover:bg-white/30 text-white font-semibold px-3 py-1.5 rounded-lg transition print-hide">Lihat Ranking Penuh</button>
-                    </div>
-                    <div class="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-slate-50/50">
-                        ${renderAwardCard('Olahragawan', awards.olahragawan, 'trophy', 'bg-gradient-to-br from-blue-500 to-indigo-600', 'border-blue-200', 'text-blue-700')}
-                        ${renderAwardCard('Olahragawati', awards.olahragawati, 'trophy', 'bg-gradient-to-br from-pink-500 to-rose-600', 'border-pink-200', 'text-pink-700')}
-                        ${renderAwardCard('Olahragawan Harapan', awards.harapanL, 'star', 'bg-gradient-to-br from-indigo-500 to-purple-600', 'border-indigo-200', 'text-indigo-700')}
-                        ${renderAwardCard('Olahragawati Harapan', awards.harapanP, 'star', 'bg-gradient-to-br from-fuchsia-500 to-pink-600', 'border-fuchsia-200', 'text-fuchsia-700')}
-                    </div>
-                </div>`;
-
-            document.getElementById('main-content').innerHTML = `
-                <div class="space-y-6 fade-in pb-10" id="print-area">
-                    <div class="flex justify-between items-center bg-slate-900 p-6 rounded-2xl text-white shadow-md print-hide">
-                        <h2 class="font-bold text-xl flex gap-2"><i data-lucide="award" class="w-6 h-6 text-yellow-400"></i> Keputusan Keseluruhan</h2>
-                        <div class="flex gap-2">
-                            <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-lg text-sm flex items-center gap-2 transition"><i data-lucide="printer" class="w-4 h-4"></i> Cetak</button>
-                            <button onclick="changeView('home')" class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-lg text-sm flex items-center gap-1"><i data-lucide="arrow-left" class="w-4 h-4"></i> Utama</button>
-                        </div>
-                    </div>
-
-                    <div class="hidden print:block mb-6 text-center border-b pb-4">
-                        <h1 class="text-2xl font-black uppercase tracking-wide">Laporan Keputusan Keseluruhan</h1>
-                        <p class="text-sm text-slate-500 mt-1">Kejohanan Olahraga Tahunan SK Laka Selatan</p>
-                    </div>
-
-                    ${awardsHTML}
-
-                    <div class="bg-white rounded-2xl shadow-sm border overflow-hidden print-break-inside-avoid">
-                        <div class="bg-slate-50 p-4 border-b flex justify-between items-center"><h3 class="font-bold">Kedudukan & Kutipan Pingat Rumah Sukan</h3></div>
-                        <div class="overflow-x-auto"><table class="w-full text-left min-w-[500px]"><tr class="bg-slate-100 text-slate-500 text-xs uppercase"><th class="p-4">Rumah Sukan</th><th class="p-4 text-center">Emas</th><th class="p-4 text-center">Perak</th><th class="p-4 text-center">Gangsa</th><th class="p-4 text-center bg-blue-50/50">Sukantara</th><th class="p-4 text-center">Mata Keseluruhan</th></tr>${rows}</table></div>
-                    </div>
-                </div>`;
-        }
+        lucide.createIcons();
     </script>
 </body>
 </html>
