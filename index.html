@@ -201,6 +201,7 @@
         }
 
         const rawStudentData = `
+RUMAH SUKAN: TEMENGGUNG (HIJAU)
 KU NUR AIRA KAISARA BINTI KU SOFIAN - 1 BESTARI (P)
 MUAZARA SHAFIYAH BINTI MUHSANI - 1 BESTARI (P)
 MUHAMAD AQEEF ARRIAN BIN ABDUL AZIM - 1 BESTARI (L)
@@ -490,7 +491,7 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
             let currentHouse = "", students = [];
             rawStudentData.split('\n').forEach(line => {
                 line = line.trim();
-                if(!line || line.startsWith("Jumlah Ahli:")) return;
+                if(!line || line.startsWith("Jumlah Ahli:") || line.startsWith("SENARAI NAMA")) return;
                 if(line.startsWith("RUMAH SUKAN:")) {
                     const h = line.replace("RUMAH SUKAN: ", "");
                     if(h.includes("TEMENGGUNG")) currentHouse = "Temenggung (Hijau)";
@@ -578,7 +579,6 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
     </main>
 
     <script>
-        // --- CENTRAL CONFIGURATION & HELPERS ---
         const EVENTS = ["50M", "60M", "80M", "100M", "200M", "4x100M", "Lompat Jauh", "Lompat Tinggi", "Lontar Peluru", "Sukaneka Tahap 1", "Tarik Tali (Sukaneka L)", "Terompah Gergasi (Sukaneka P)"];
         const CATEGORIES = ["L12", "P12", "L11", "P11", "L9", "P9", "L8", "P8", "L Pra", "P Pra", "Terbuka L", "Terbuka P", "Terbuka"];
         const HOUSES = {
@@ -620,7 +620,6 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
             return Object.values(pts).sort((a,b) => b.mata - a.mata);
         };
 
-        // --- CORE UI FUNCTIONS ---
         function showNotification(message, type = 'success') {
             const el = document.getElementById('notification');
             document.getElementById('notif-msg').textContent = message;
