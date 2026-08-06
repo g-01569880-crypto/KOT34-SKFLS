@@ -663,7 +663,7 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
         const calculatePoints = () => {
             const recs = window.appContext ? window.appContext.getRecords() : [];
             const pts = {};
-            Object.keys(HOUSES).forEach(k => pts[k] = { emas:0, perak:0, gangsa:0, keempat:0, kelima:0, sukantara:0, mata:0, ...HOUSES[k] });
+            Object.keys(HOUSES).forEach(k => pts[k] = { emas:0, perak:0, gangsa:0, keempat:0, kelima:0, sukantara:0, tambahan:0, mata:0, ...HOUSES[k] });
             
             recs.forEach(r => {
                 const h = getHouseKey(r.athleteHouse);
@@ -671,6 +671,9 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
                 if (r.type === 'sukantara') {
                     const m = parseInt(r.mataSukantara) || 0;
                     pts[h].sukantara += m; pts[h].mata += m;
+                } else if (r.type === 'tambahan') {
+                    const m = parseInt(r.mataTambahan) || 0;
+                    pts[h].tambahan += m; pts[h].mata += m;
                 } else {
                     const mk = MEDAL_MAP[r.medal];
                     if (mk) { pts[h][mk]++; pts[h].mata += MEDAL_PTS[mk]; }
@@ -713,7 +716,7 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
             const houseHTML = calculatePoints().map((h, i) => `
                 <div class="rounded-xl p-3 flex flex-col items-center justify-center relative overflow-hidden shadow-sm border border-slate-100 ${i===0 ? 'ring-2 ring-yellow-400 transform scale-105 z-10' : ''}">
                     <div class="absolute inset-0 opacity-10 ${h.color}"></div>
-                    <h4 class="font-black text-lg uppercase z-10 ${h.txtColor} leading-tight">${h.key}</h4>
+                    <h4 class="font-bold text-lg uppercase z-10 ${h.txtColor} leading-tight">${h.key}</h4>
                     <span class="text-[10px] font-bold text-slate-400 uppercase z-10 mb-1">(${h.subtitle})</span>
                     <div class="text-3xl font-black text-slate-800 my-1 z-10">${h.mata} <span class="text-xs font-semibold text-slate-500">Mata</span></div>
                     <div class="flex gap-1.5 text-[10px] font-bold z-10">
@@ -722,6 +725,7 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
                         <span class="bg-orange-100 text-orange-800 px-1.5 py-0.5 rounded">${h.gangsa} Gangsa</span>
                     </div>
                     ${h.sukantara > 0 ? `<div class="mt-1 text-[10px] text-blue-600 font-bold z-10">+${h.sukantara} Sukantara</div>` : ''}
+                    ${h.tambahan > 0 ? `<div class="mt-1 text-[10px] text-purple-600 font-bold z-10">+${h.tambahan} Mata Tambahan</div>` : ''}
                 </div>
             `).join('');
 
@@ -1104,6 +1108,31 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
                             <p class="text-slate-500 text-sm text-center py-10 italic bg-slate-50 rounded-xl border border-dashed border-slate-300">Sila pilih kategori dan acara di atas untuk memaparkan senarai atlet dan memasukkan keputusan.</p>
                         </div>
                     </form>
+                </div>
+                
+                <div class="bg-white rounded-2xl shadow-lg border overflow-hidden mt-6 fade-in pb-2">
+                    <div class="bg-purple-600 px-6 py-4">
+                        <h2 class="font-bold text-white flex items-center gap-2"><i data-lucide="plus-circle" class="w-5 h-5"></i> Tambah Mata Rumah Sukan</h2>
+                    </div>
+                    <form id="add-points-form" class="p-6 space-y-4">
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-500 mb-1">Rumah Sukan</label>
+                                <select id="p-house" required class="w-full border-2 border-slate-200 rounded-xl p-3 bg-white focus:border-purple-500 outline-none transition">${generateOptions(Object.values(HOUSES).map(h=>h.name), '-- Sila Pilih --')}</select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-500 mb-1">Perkara / Sebab</label>
+                                <input type="text" id="p-reason" required placeholder="Cth: Disiplin Khemah" class="w-full border-2 border-slate-200 rounded-xl p-3 bg-white focus:border-purple-500 outline-none transition">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-500 mb-1">Jumlah Mata</label>
+                                <input type="number" id="p-points" required min="1" placeholder="Cth: 10" class="w-full border-2 border-slate-200 rounded-xl p-3 bg-white focus:border-purple-500 outline-none transition">
+                            </div>
+                        </div>
+                        <div class="pt-2">
+                            <button type="submit" class="w-full bg-purple-600 text-white font-bold py-3.5 rounded-xl flex justify-center items-center gap-2 shadow-md hover:bg-purple-700 transition"><i data-lucide="check-circle-2" class="w-5 h-5"></i> Simpan Mata Tambahan</button>
+                        </div>
+                    </form>
                 </div>`;
 
             document.getElementById('record-form').onsubmit = async (e) => {
@@ -1155,6 +1184,35 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
                     btn.innerHTML = oriText; btn.disabled = false;
                 }
             };
+            
+            document.getElementById('add-points-form').onsubmit = async (e) => {
+                e.preventDefault();
+                const teacher = document.getElementById('f-teacherName').value;
+                if (!teacher) return showNotification("Sila isi Nama Hakim di atas dahulu.", "error");
+
+                const house = document.getElementById('p-house').value;
+                const reason = document.getElementById('p-reason').value;
+                const points = document.getElementById('p-points').value;
+
+                const btn = e.target.querySelector('button[type="submit"]');
+                const oriText = btn.innerHTML;
+                btn.innerHTML = 'Menyimpan... Sila tunggu'; btn.disabled = true;
+
+                if (await window.appContext.addRecordData({
+                    type: 'tambahan',
+                    teacherName: teacher,
+                    athleteHouse: house,
+                    eventName: reason,
+                    category: 'Mata Tambahan',
+                    mataTambahan: parseInt(points)
+                })) {
+                    e.target.reset();
+                    showNotification("Mata tambahan berjaya disimpan!", "success");
+                    btn.innerHTML = oriText; btn.disabled = false;
+                } else {
+                    btn.innerHTML = oriText; btn.disabled = false;
+                }
+            };
         }
 
         function renderAdminLogin() {
@@ -1184,8 +1242,8 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
             const evConfigs = window.appContext ? window.appContext.getEventConfigs() : [];
             
             const rowsRecs = [...recs].sort((a,b) => b.timestamp - a.timestamp).map(r => `
-                <tr class="border-b"><td class="p-3 text-sm uppercase">${r.athleteName} <br><span class="text-xs text-slate-400">${r.athleteHouse}</span></td>
-                <td class="p-3 text-sm">${r.eventName} <br><span class="text-xs font-bold">${r.category}</span></td><td class="p-3 font-bold">${r.medal}</td>
+                <tr class="border-b"><td class="p-3 text-sm uppercase">${r.athleteName || r.athleteHouse} <br><span class="text-xs text-slate-400">${r.athleteHouse}</span></td>
+                <td class="p-3 text-sm">${r.eventName} <br><span class="text-xs font-bold">${r.category}</span></td><td class="p-3 font-bold">${r.type === 'tambahan' ? '+' + r.mataTambahan + ' Mata' : r.medal}</td>
                 <td class="p-3 text-center"><button onclick="window.appContext.deleteRecordData('${r.id}')" class="text-red-500 hover:bg-red-50 p-2 rounded-lg" title="Padam Rekod"><i data-lucide="trash-2" class="w-4 h-4"></i></button></td></tr>`).join('');
                 
             const rowsRegs = [...regs].sort((a,b) => b.timestamp - a.timestamp).map(r => `
@@ -1255,7 +1313,7 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
         function getIndividualAwards() {
             const ath = {};
             (window.appContext ? window.appContext.getRecords() : []).forEach(r => {
-                if(r.type === 'sukantara' || /4x|Sukaneka|Tarik Tali|Terompah Gergasi/.test(r.eventName)) return;
+                if(r.type === 'sukantara' || r.type === 'tambahan' || /4x|Sukaneka|Tarik Tali|Terompah Gergasi/.test(r.eventName)) return;
                 
                 let year = 0;
                 const student = window.allStudents.find(s => s.name === r.athleteName);
@@ -1330,8 +1388,8 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
             const rows = recs.length ? [...recs].sort((a, b) => {
                 if (a.eventName !== b.eventName) return (a.eventName || '').localeCompare(b.eventName || '');
                 if (a.category !== b.category) return (a.category || '').localeCompare(b.category || '');
-                const medalA = a.type === 'sukantara' ? 99 : (medalOrder[a.medal] || 100);
-                const medalB = b.type === 'sukantara' ? 99 : (medalOrder[b.medal] || 100);
+                const medalA = a.type === 'sukantara' ? 99 : (a.type === 'tambahan' ? 98 : (medalOrder[a.medal] || 100));
+                const medalB = b.type === 'sukantara' ? 99 : (b.type === 'tambahan' ? 98 : (medalOrder[b.medal] || 100));
                 return medalA - medalB;
             }).map((r, idx) => {
                 let catatanText = r.catatan ? `<br><span class="text-[10px] text-red-500 font-bold italic">Catatan: ${r.catatan}</span>` : '';
@@ -1339,9 +1397,9 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
                 <tr class="border-b hover:bg-slate-50 transition-colors text-sm">
                     <td class="p-3 text-center">${idx + 1}</td>
                     <td class="p-3 font-bold">${r.eventName} <br><span class="text-xs bg-slate-200 px-1.5 py-0.5 rounded text-slate-600 mt-1 inline-block">${r.category}</span></td>
-                    <td class="p-3 font-semibold">${r.type === 'sukantara' ? 'Sukan Tara' : r.medal}</td>
+                    <td class="p-3 font-semibold">${r.type === 'sukantara' ? 'Sukan Tara' : (r.type === 'tambahan' ? 'Mata Tambahan' : r.medal)}</td>
                     <td class="p-3 text-xs font-bold uppercase ${r.athleteHouse.includes('Merah') ? 'text-red-600' : r.athleteHouse.includes('Biru') ? 'text-blue-600' : r.athleteHouse.includes('Kuning') ? 'text-yellow-600' : 'text-emerald-600'}">${r.athleteHouse}</td>
-                    <td class="p-3 font-medium uppercase text-xs">${r.type === 'sukantara' ? '+'+r.mataSukantara+' Mata' : r.athleteName}${catatanText}</td>
+                    <td class="p-3 font-medium uppercase text-xs">${r.type === 'sukantara' ? '+'+r.mataSukantara+' Mata' : (r.type === 'tambahan' ? '+'+r.mataTambahan+' Mata' : r.athleteName)}${catatanText}</td>
                     <td class="p-3 font-bold text-indigo-700">${r.rekod || '-'}</td>
                     <td class="p-3 text-[10px] text-slate-500 uppercase">${r.teacherName || '-'}</td>
                 </tr>`;
@@ -1384,74 +1442,36 @@ NUR MAISARA ALISA BINTI MOHD BALKIS - 6 BIJAK (P)
         function renderFinalResults() {
             const rows = calculatePoints().map((h, i) => `
                 <tr class="border-b ${i===0?'bg-yellow-50/50':''}"><td class="p-4 flex items-center gap-3"><div class="w-8 h-8 rounded-full ${h.color} flex items-center justify-center text-white font-bold">${i+1}</div><span class="font-bold uppercase">${h.key}</span></td>
-                <td class="p-4 text-center font-bold text-slate-600">${h.emas}</td><td class="p-4 text-center font-bold text-slate-600">${h.perak}</td><td class="p-4 text-center font-bold text-slate-600">${h.gangsa}</td><td class="p-4 text-center font-bold text-blue-600 bg-blue-50/30">+${h.sukantara}</td><td class="p-4 text-center font-black text-lg bg-slate-50">${h.mata}</td></tr>
-            `).join('');
-
-            const awards = getIndividualAwards();
-            
-            const renderAwardCard = (title, ath, icon, bgGradient, borderCol, textCol) => {
-                if (!ath) {
-                    return `
-                        <div class="bg-white rounded-2xl p-5 border ${borderCol} shadow-sm flex flex-col justify-between">
-                            <div class="flex items-center gap-3 mb-3">
-                                <div class="${bgGradient} text-white p-2 rounded-xl shadow-sm"><i data-lucide="${icon}" class="w-5 h-5"></i></div>
-                                <h4 class="font-black text-xs sm:text-sm uppercase text-slate-700 tracking-wide">${title}</h4>
-                            </div>
-                            <div class="text-slate-400 italic text-xs py-4 text-center">Belum ada pemenang</div>
-                        </div>`;
-                }
-                return `
-                    <div class="bg-white rounded-2xl p-5 border ${borderCol} shadow-sm flex flex-col justify-between relative overflow-hidden">
-                        <div class="flex items-center gap-3 mb-3">
-                            <div class="${bgGradient} text-white p-2.5 rounded-xl shadow-sm"><i data-lucide="${icon}" class="w-5 h-5"></i></div>
-                            <h4 class="font-black text-xs sm:text-sm uppercase ${textCol} tracking-wide">${title}</h4>
-                        </div>
-                        <div class="my-1">
-                            <h3 class="font-black text-sm sm:text-base text-slate-800 uppercase leading-snug">${ath.name}</h3>
-                            <p class="text-xs font-bold text-slate-500 mt-1">${ath.house}</p>
-                        </div>
-                        <div class="flex gap-2 text-[11px] font-bold mt-3 pt-3 border-t border-slate-100">
-                            <span class="bg-yellow-100 text-yellow-800 px-2 py-0.5 rounded">${ath.emas} Emas</span>
-                            <span class="bg-slate-100 text-slate-700 px-2 py-0.5 rounded">${ath.perak} Perak</span>
-                            <span class="bg-orange-100 text-orange-800 px-2 py-0.5 rounded">${ath.gangsa} Gangsa</span>
-                        </div>
-                    </div>`;
-            };
-
-            const awardsHTML = `
-                <div class="bg-white rounded-2xl shadow-sm border overflow-hidden">
-                    <div class="bg-gradient-to-r from-amber-500 to-orange-500 p-4 text-white flex items-center justify-between">
-                        <h3 class="font-bold text-base flex items-center gap-2"><i data-lucide="crown" class="w-5 h-5 text-yellow-200"></i> Anugerah Olahragawan & Olahragawati</h3>
-                        <button onclick="changeView('ranking')" class="text-xs bg-white/20 hover:bg-white/30 text-white font-semibold px-3 py-1.5 rounded-lg transition print-hide">Lihat Ranking Penuh</button>
-                    </div>
-                    <div class="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-slate-50/50">
-                        ${renderAwardCard('Olahragawan', awards.olahragawan, 'trophy', 'bg-gradient-to-br from-blue-500 to-indigo-600', 'border-blue-200', 'text-blue-700')}
-                        ${renderAwardCard('Olahragawati', awards.olahragawati, 'trophy', 'bg-gradient-to-br from-pink-500 to-rose-600', 'border-pink-200', 'text-pink-700')}
-                        ${renderAwardCard('Olahragawan Harapan', awards.harapanL, 'star', 'bg-gradient-to-br from-indigo-500 to-purple-600', 'border-indigo-200', 'text-indigo-700')}
-                        ${renderAwardCard('Olahragawati Harapan', awards.harapanP, 'star', 'bg-gradient-to-br from-fuchsia-500 to-pink-600', 'border-fuchsia-200', 'text-fuchsia-700')}
-                    </div>
-                </div>`;
-
+                <td class="p-4 text-center font-bold text-slate-600">${h.emas}</td><td class="p-4 text-center font-bold text-slate-600">${h.perak}</td><td class="p-4 text-center font-bold text-slate-600">${h.gangsa}</td><td class="p-4 text-center font-black text-lg text-slate-800">${h.mata}</td></tr>`).join('');
+                
             document.getElementById('main-content').innerHTML = `
                 <div class="space-y-6 fade-in pb-10" id="print-area">
-                    <div class="flex justify-between items-center bg-slate-900 p-6 rounded-2xl text-white shadow-md print-hide">
-                        <h2 class="font-bold text-xl flex gap-2"><i data-lucide="award" class="w-6 h-6 text-yellow-400"></i> Keputusan Keseluruhan</h2>
+                    <div class="flex justify-between items-center bg-white p-6 rounded-2xl shadow-sm border print-hide">
+                        <h2 class="font-bold text-xl flex gap-2"><i data-lucide="award" class="w-6 h-6 text-orange-500"></i> Keputusan Rasmi Keseluruhan</h2>
                         <div class="flex gap-2">
-                            <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-lg text-sm flex items-center gap-2 transition"><i data-lucide="printer" class="w-4 h-4"></i> Cetak</button>
-                            <button onclick="changeView('home')" class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-lg text-sm flex items-center gap-1"><i data-lucide="arrow-left" class="w-4 h-4"></i> Utama</button>
+                            <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-lg text-sm flex gap-2"><i data-lucide="printer" class="w-4 h-4"></i> Cetak</button>
+                            <button onclick="changeView('home')" class="bg-slate-100 hover:bg-slate-200 px-4 py-2 rounded-lg text-sm flex gap-1"><i data-lucide="arrow-left" class="w-4 h-4"></i> Utama</button>
                         </div>
                     </div>
-
+                    
                     <div class="hidden print:block mb-6 text-center border-b pb-4">
-                        <h1 class="text-2xl font-black uppercase tracking-wide">Laporan Keputusan Keseluruhan</h1>
+                        <h1 class="text-3xl font-black uppercase tracking-wide">Keputusan Rasmi Keseluruhan</h1>
                         <p class="text-sm text-slate-500 mt-1">Kejohanan Olahraga Tahunan SK Laka Selatan</p>
                     </div>
 
-                    ${awardsHTML}
-
-                    <div class="bg-white rounded-2xl shadow-sm border overflow-hidden print-break-inside-avoid">
-                        <div class="bg-slate-50 p-4 border-b flex justify-between items-center"><h3 class="font-bold">Kedudukan & Kutipan Pingat Rumah Sukan</h3></div>
-                        <div class="overflow-x-auto"><table class="w-full text-left min-w-[500px]"><tr class="bg-slate-100 text-slate-500 text-xs uppercase"><th class="p-4">Rumah Sukan</th><th class="p-4 text-center">Emas</th><th class="p-4 text-center">Perak</th><th class="p-4 text-center">Gangsa</th><th class="p-4 text-center bg-blue-50/50">Sukantara</th><th class="p-4 text-center">Mata Keseluruhan</th></tr>${rows}</table></div>
+                    <div class="bg-white rounded-2xl shadow-sm border overflow-hidden">
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left min-w-[600px]">
+                                <tr class="bg-slate-50 text-slate-500 text-xs uppercase">
+                                    <th class="p-4">Kedudukan & Rumah Sukan</th>
+                                    <th class="p-4 text-center w-20">Emas</th>
+                                    <th class="p-4 text-center w-20">Perak</th>
+                                    <th class="p-4 text-center w-20">Gangsa</th>
+                                    <th class="p-4 text-center w-32">Jumlah Mata</th>
+                                </tr>
+                                ${rows}
+                            </table>
+                        </div>
                     </div>
                 </div>`;
         }
